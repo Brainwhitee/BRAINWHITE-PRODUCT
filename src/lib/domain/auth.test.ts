@@ -503,6 +503,37 @@ describe("Auth domain", () => {
       });
     });
 
+    it("takeover of an unverified account revokes pending invitations issued by the squatter", async () => {
+      await runInTransaction(async (tx: TestTransactionClient) => {
+        const email = `takeover-inv-${Date.now()}@example.com`;
+        const signup = await signupWithPassword(tx, { orgName: "Squat Org", name: "Squatter", email, password: "password123" });
+        if (!signup.ok) throw new Error("signup failed");
+        const user = await tx.user.findUniqueOrThrow({ where: { id: signup.data.userId } });
+        const make = (to: string, status: string) =>
+          tx.invitation.create({
+            data: { orgId: user.orgId, email: to, role: "MANAGER", tokenHash: sha256(newToken()), status, expiresAt: new Date(Date.now() + 86400000), invitedBy: user.id },
+          });
+        const pending = await make(`second-${Date.now()}@example.com`, "PENDING");
+        const accepted = await make(`done-${Date.now()}@example.com`, "ACCEPTED");
+
+        const other = await signupWithPassword(tx, { orgName: "Other Org", name: "Other", email: `other-${Date.now()}@example.com`, password: "password123" });
+        if (!other.ok) throw new Error("signup failed");
+        const otherUser = await tx.user.findUniqueOrThrow({ where: { id: other.data.userId } });
+        const unrelated = await tx.invitation.create({
+          data: { orgId: otherUser.orgId, email: `x-${Date.now()}@example.com`, role: "MENTOR", tokenHash: sha256(newToken()), expiresAt: new Date(Date.now() + 86400000), invitedBy: otherUser.id },
+        });
+
+        const result = await resolveOAuthUser(tx, {
+          provider: "GOOGLE", providerUserId: "google-real-owner", email, emailVerified: true, name: "Owner", username: null, accessToken: "t",
+        }, "login");
+        expect(result.ok).toBe(true);
+
+        // acceptInvite only proceeds for status PENDING, so REVOKED means it can no longer be accepted.
+        expect((await tx.invitation.findUniqueOrThrow({ where: { id: pending.id } })).status).toBe("REVOKED");
+        expect((await tx.invitation.findUniqueOrThrow({ where: { id: accepted.id } })).status).toBe("ACCEPTED");
+        expect((await tx.invitation.findUniqueOrThrow({ where: { id: unrelated.id } })).status).toBe("PENDING");
+      });
+    });
     it("takeover via GitHub keeps the current GitHub identity and drops the stored token of another", async () => {
       await runInTransaction(async (tx: TestTransactionClient) => {
         const email = `takeover-gh-${Date.now()}@example.com`;

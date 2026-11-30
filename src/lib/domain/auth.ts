@@ -352,6 +352,13 @@ async function resolveOAuthUserOnce(
           updateData.passwordHash = null;
           await tx.session.deleteMany({ where: { userId: byEmail.id } });
           await tx.authToken.deleteMany({ where: { userId: byEmail.id } });
+          // Invitations the squatter issued could otherwise be accepted later to join the real
+          // owner's organisation. Members who already joined are left in place: they are real people
+          // and removing them is a decision for the owner, who can review them on the team page.
+          await tx.invitation.updateMany({
+            where: { status: "PENDING", OR: [{ orgId: byEmail.orgId }, { invitedBy: byEmail.id }] },
+            data: { status: "REVOKED" },
+          });
           await tx.oAuthAccount.deleteMany({
             where: {
               userId: byEmail.id,
