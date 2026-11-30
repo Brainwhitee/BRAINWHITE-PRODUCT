@@ -1,4 +1,4 @@
-﻿import { redirect } from "next/navigation";
+import { redirect } from "next/navigation";
 import { requireUser } from "@/lib/auth";
 import { CheckCircle2, ShieldAlert } from "lucide-react";
 import { ExperienceFooter } from "@/components/experience/footer";
@@ -16,6 +16,8 @@ const errorMessages: Record<string, string> = {
   github_token_failed: "GitHub authorization failed. Please try again.",
   unauthorized: "Your session was interrupted during the redirect. Please sign in and try again.",
   github_not_configured: "GitHub sign-in is not configured on this environment. Ask your administrator to set it up.",
+  github_no_email: "GitHub did not return a verified email address.",
+  github_no_account: "No account matches this GitHub identity.",
   github_identity_taken: "That GitHub account is already connected to another user.",
   github_already_connected: "Your account is already connected to a different GitHub account.",
 };
@@ -23,16 +25,13 @@ const errorMessages: Record<string, string> = {
 export default async function ConnectGithub({
   searchParams,
 }: {
-  searchParams: Promise<{ error?: string; error_description?: string }>;
+  searchParams: Promise<{ error?: string }>;
 }) {
   const me = await requireUser();
-  if (me.githubUserId) redirect("/learn");
-  const { error, error_description } = await searchParams;
+  if (me.githubUserId && !me.githubUserId.startsWith("manual:")) redirect("/learn");
+  const { error } = await searchParams;
   const oauth = Boolean(process.env.GITHUB_CLIENT_ID);
-  let friendlyError = error ? (errorMessages[error] || `Connection attempt failed (${error}).`) : null;
-  if (friendlyError && error_description) {
-    friendlyError = `${friendlyError} Details: ${error_description}`;
-  }
+  const friendlyError = error ? (errorMessages[error] ?? "Connection attempt failed. Please try again.") : null;
 
   return (
     <main className="min-h-screen bg-white text-neutral-900 selection:bg-neutral-900 selection:text-white flex flex-col justify-between">

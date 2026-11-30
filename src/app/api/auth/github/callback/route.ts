@@ -1,4 +1,4 @@
-﻿import { NextRequest, NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { createSession, getUser, homeFor } from "@/lib/auth";
 import { audit } from "@/lib/audit";
@@ -22,14 +22,15 @@ export async function GET(req: NextRequest) {
   const rawCookieMode = req.cookies.get("gh_mode")?.value;
   const expectedStateCookie = req.cookies.get("gh_state")?.value;
 
-  // 1. Decrypt state payload if encrypted (resilient to cookie drops across webviews/mobile browsers)
+  // 1. Decrypt the state payload (AES-256-GCM, so it cannot be forged). It is only trusted after
+  // the state is also matched to the browser via the httpOnly gh_state cookie (step 2).
   let statePayload: StatePayload | null = null;
   if (state) {
     try {
       const decrypted = decrypt(state);
       statePayload = JSON.parse(decrypted) as StatePayload;
     } catch {
-      // State may be plain random token from older sessions
+      statePayload = null;
     }
   }
 
@@ -41,13 +42,10 @@ export async function GET(req: NextRequest) {
       ? "signup"
       : "login";
 
-  const fail = (reason: string, detail?: string) => {
+  const fail = (reason: string) => {
     const targetPath = mode === "link" ? "/connect-github" : "/login";
     const url = new URL(targetPath, req.url);
     url.searchParams.set("error", reason);
-    if (detail) {
-      url.searchParams.set("error_description", detail);
-    }
     const res = NextResponse.redirect(url);
     res.cookies.delete("gh_state");
     res.cookies.delete("gh_mode");
@@ -61,12 +59,17 @@ export async function GET(req: NextRequest) {
       return fail("github_state_invalid");
     }
 
-    // Validate state integrity: either verified via AES-256-GCM payload or matching cookie
-    const isPayloadValid =
-      statePayload?.createdAt && Date.now() - statePayload.createdAt < 15 * 60 * 1000;
-    const isCookieMatch = expectedStateCookie && state === expectedStateCookie;
-
-    if (!isPayloadValid && !isCookieMatch) {
+    // 2. The state must be bound to this browser: it has to equal the gh_state cookie set by /start.
+    if (!expectedStateCookie || state !== expectedStateCookie) {
+      return fail("github_state_invalid");
+    }
+    // Link mode additionally requires a fresh, decryptable payload that names the initiating user.
+    const payloadFresh =
+      typeof statePayload?.createdAt === "number" && Date.now() - statePayload.createdAt < 15 * 60 * 1000;
+    if (mode === "link" && (!statePayload || !payloadFresh || !statePayload.userId)) {
+      return fail("github_state_invalid");
+    }
+    if (statePayload && !payloadFresh) {
       return fail("github_state_invalid");
     }
 
@@ -74,7 +77,7 @@ export async function GET(req: NextRequest) {
     const clientSecret = process.env.GITHUB_CLIENT_SECRET?.trim();
 
     if (!clientId || !clientSecret) {
-      return fail("github_not_configured", "GitHub OAuth credentials are not set on this server.");
+      return fail("github_not_configured");
     }
 
     // Determine redirectUri used during start
@@ -127,8 +130,7 @@ export async function GET(req: NextRequest) {
     const accessToken = tokenJson.access_token as string | undefined;
     if (!accessToken) {
       console.error("GitHub token exchange error:", tokenJson);
-      const detail = tokenJson.error_description || tokenJson.error;
-      return fail("github_token_failed", detail);
+      return fail("github_token_failed");
     }
 
     // 3. Fetch GitHub User Profile
@@ -140,28 +142,19 @@ export async function GET(req: NextRequest) {
     const ghRes = await fetch("https://api.github.com/user", { headers: ghHeaders });
     if (!ghRes.ok) {
       console.error("GitHub API /user fetch failed:", await ghRes.text());
-      return fail("github_token_failed", "Failed to retrieve user profile from GitHub.");
+      return fail("github_token_failed");
     }
     const gh = await ghRes.json();
 
     // 4. MODE = LINK (candidate or user connecting their GitHub account)
     if (mode === "link") {
-      let me = await getUser();
-
-      // If session was dropped during cross-site navigation, restore it using verified state userId
-      if (!me && statePayload?.userId) {
-        const found = await db.user.findUnique({
-          where: { id: statePayload.userId },
-          include: { org: true },
-        });
-        if (found && found.status === "ACTIVE") {
-          me = found;
-          await createSession(me.id);
-        }
-      }
-
+      const me = await getUser();
       if (!me) {
         return fail("unauthorized");
+      }
+      // The GitHub identity may only be attached to the user who started the flow in this browser.
+      if (statePayload?.userId !== me.id) {
+        return fail("github_state_invalid");
       }
 
       const linkEmail =
@@ -221,7 +214,7 @@ export async function GET(req: NextRequest) {
 
     if (!resolved.ok) {
       const errCode = resolved.code === "oauth_no_email" ? "github_no_email" : "github_no_account";
-      return fail(errCode, resolved.error);
+      return fail(errCode);
     }
 
     const user = await db.user.findUniqueOrThrow({ where: { id: resolved.data.userId } });
@@ -247,7 +240,6 @@ export async function GET(req: NextRequest) {
     return res;
   } catch (err: unknown) {
     console.error("GitHub OAuth callback unhandled error:", err);
-    const msg = err instanceof Error ? err.message : String(err);
-    return fail("github_token_failed", msg);
+    return fail("github_token_failed");
   }
 }

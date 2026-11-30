@@ -1,4 +1,4 @@
-﻿import { describe, it, expect, afterEach } from "vitest";
+import { describe, it, expect, afterEach } from "vitest";
 import { testDb } from "../../../tests/setup";
 import { linkVerifiedGithub } from "./github-link";
 
@@ -98,6 +98,19 @@ describe("linkVerifiedGithub", () => {
     const u = await makeUser("d5", { githubUserId: "manual:frank", githubUsername: "frank" });
     expect(await linkVerifiedGithub(u.id, identity(`gh-${run}-8`, `Frank${run}`))).toEqual({ ok: true });
     expect((await testDb.user.findUniqueOrThrow({ where: { id: u.id } })).githubUserId).toBe(`gh-${run}-8`);
+  });
+
+  it("returns ok for concurrent identical links by the same user", async () => {
+    const u = await makeUser("race");
+    const gid = `gh-${run}-10`;
+    const results = await Promise.all([
+      linkVerifiedGithub(u.id, identity(gid, `Race${run}`)),
+      linkVerifiedGithub(u.id, identity(gid, `Race${run}`)),
+      linkVerifiedGithub(u.id, identity(gid, `Race${run}`)),
+    ]);
+    expect(results).toEqual([{ ok: true }, { ok: true }, { ok: true }]);
+    expect(await testDb.oAuthAccount.count({ where: { providerUserId: gid } })).toBe(1);
+    expect((await testDb.user.findUniqueOrThrow({ where: { id: u.id } })).githubUserId).toBe(gid);
   });
 
   it("denies an unknown user id", async () => {
