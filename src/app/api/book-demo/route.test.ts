@@ -24,7 +24,7 @@ function call(body: unknown, raw = false) {
 }
 
 beforeEach(() => {
-  ip = `203.0.113.${Math.floor(Math.random() * 250)}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  ip = `2001:db8:${Math.floor(Math.random() * 65535).toString(16)}:${Math.floor(Math.random() * 65535).toString(16)}:${Date.now().toString(16).slice(-4)}::${Math.floor(Math.random() * 65535).toString(16)}`;
   sendMock.mockReset();
   sendMock.mockResolvedValue({ data: { id: "m1" }, error: null });
   vi.stubEnv("RESEND_API_KEY", "re_test_key");
@@ -37,6 +37,18 @@ afterEach(async () => {
 });
 
 describe("POST /api/book-demo", () => {
+  it("rejects a declared Content-Length over 16KB with 413", async () => {
+    const res = await POST(
+      new Request("http://localhost/api/book-demo", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-forwarded-for": ip, "content-length": "20000" },
+        body: JSON.stringify(valid),
+      })
+    );
+    expect(res.status).toBe(413);
+    expect(sendMock).not.toHaveBeenCalled();
+  });
+
   it("sends the email to the configured recipient and does not echo it", async () => {
     const res = await call({ ...valid, teamSize: "10-50", message: "Hello" });
     expect(res.status).toBe(200);
@@ -48,6 +60,18 @@ describe("POST /api/book-demo", () => {
     // the per-IP counter is persisted in the database
     const row = await testDb.loginAttempt.findUnique({ where: { key: `book-demo:ip:${ip}` } });
     expect(row?.failures).toBe(1);
+  });
+
+  it("rejects a declared Content-Length over 16KB with 413", async () => {
+    const res = await POST(
+      new Request("http://localhost/api/book-demo", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-forwarded-for": ip, "content-length": "20000" },
+        body: JSON.stringify(valid),
+      })
+    );
+    expect(res.status).toBe(413);
+    expect(sendMock).not.toHaveBeenCalled();
   });
 
   it("HTML-escapes every user-supplied field in the email", async () => {
@@ -81,9 +105,33 @@ describe("POST /api/book-demo", () => {
     expect(sendMock).not.toHaveBeenCalled();
   });
 
+  it("rejects a declared Content-Length over 16KB with 413", async () => {
+    const res = await POST(
+      new Request("http://localhost/api/book-demo", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-forwarded-for": ip, "content-length": "20000" },
+        body: JSON.stringify(valid),
+      })
+    );
+    expect(res.status).toBe(413);
+    expect(sendMock).not.toHaveBeenCalled();
+  });
+
   it("rejects malformed JSON with 400", async () => {
     const res = await call("{not json", true);
     expect(res.status).toBe(400);
+  });
+
+  it("rejects a declared Content-Length over 16KB with 413", async () => {
+    const res = await POST(
+      new Request("http://localhost/api/book-demo", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-forwarded-for": ip, "content-length": "20000" },
+        body: JSON.stringify(valid),
+      })
+    );
+    expect(res.status).toBe(413);
+    expect(sendMock).not.toHaveBeenCalled();
   });
 
   it("returns 503 not configured when the API key is missing", async () => {
@@ -94,10 +142,34 @@ describe("POST /api/book-demo", () => {
     expect(sendMock).not.toHaveBeenCalled();
   });
 
+  it("rejects a declared Content-Length over 16KB with 413", async () => {
+    const res = await POST(
+      new Request("http://localhost/api/book-demo", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-forwarded-for": ip, "content-length": "20000" },
+        body: JSON.stringify(valid),
+      })
+    );
+    expect(res.status).toBe(413);
+    expect(sendMock).not.toHaveBeenCalled();
+  });
+
   it("returns 503 not configured when the recipient is missing", async () => {
     vi.stubEnv("DEMO_REQUEST_TO", "");
     const res = await call(valid);
     expect(res.status).toBe(503);
+    expect(sendMock).not.toHaveBeenCalled();
+  });
+
+  it("rejects a declared Content-Length over 16KB with 413", async () => {
+    const res = await POST(
+      new Request("http://localhost/api/book-demo", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-forwarded-for": ip, "content-length": "20000" },
+        body: JSON.stringify(valid),
+      })
+    );
+    expect(res.status).toBe(413);
     expect(sendMock).not.toHaveBeenCalled();
   });
 
@@ -106,6 +178,18 @@ describe("POST /api/book-demo", () => {
     const res = await call(valid);
     expect(res.status).toBe(502);
     expect(JSON.stringify(await res.json())).not.toContain("provider down");
+  });
+
+  it("rejects a declared Content-Length over 16KB with 413", async () => {
+    const res = await POST(
+      new Request("http://localhost/api/book-demo", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-forwarded-for": ip, "content-length": "20000" },
+        body: JSON.stringify(valid),
+      })
+    );
+    expect(res.status).toBe(413);
+    expect(sendMock).not.toHaveBeenCalled();
   });
 
   it("rate-limits per IP after 5 requests", async () => {

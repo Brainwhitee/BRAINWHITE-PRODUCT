@@ -9,7 +9,6 @@ type Message = {
   id: string;
   role: "user" | "assistant";
   content: string;
-  provider?: string;
 };
 
 const SUGGESTIONS = [
@@ -75,7 +74,6 @@ export function SupportChatWidget() {
         id: `b-${Date.now()}`,
         role: "assistant",
         content: data.answer || data.error || "I'm having trouble retrieving an answer right now. Please try again.",
-        provider: data.provider,
       };
 
       setMessages((prev) => [...prev, botMsg]);

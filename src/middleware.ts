@@ -24,6 +24,7 @@ const PUBLIC_PREFIXES = [
   "/api/auth",
   "/api/github",
   "/api/support-chat",
+  "/api/book-demo",
   "/api/chat",
 ];
 

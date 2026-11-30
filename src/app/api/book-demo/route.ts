@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { Resend } from "resend";
 import { demoRequestRecipient, isEmailConfigured } from "@/lib/config";
 import { demoRequestHtml, demoRequestSchema, demoRequestSubject } from "@/lib/demo-request";
-import { enforceIpRateLimit, readJson } from "@/lib/public-form";
+import { enforceIpRateLimit, readJson, rejectOversizedBody } from "@/lib/public-form";
 
 const WINDOW_MS = 60 * 60 * 1000;
 const MAX_REQUESTS_PER_WINDOW = 5;
@@ -10,6 +10,8 @@ const MAX_REQUESTS_PER_WINDOW = 5;
 export async function POST(req: Request) {
   const limited = await enforceIpRateLimit(req, "book-demo", MAX_REQUESTS_PER_WINDOW, WINDOW_MS);
   if (limited) return limited;
+  const tooLarge = rejectOversizedBody(req);
+  if (tooLarge) return tooLarge;
 
   const parsed = demoRequestSchema.safeParse(await readJson(req));
   if (!parsed.success) {

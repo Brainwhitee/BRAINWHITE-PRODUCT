@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { callAi, isAiConfigured, type ChatMessage } from "@/lib/ai";
-import { enforceIpRateLimit, readJson } from "@/lib/public-form";
+import { enforceIpRateLimit, readJson, rejectOversizedBody } from "@/lib/public-form";
 
 const SUPPORT_SYSTEM_PROMPT = `You are the BrainWhite AI assistant on the BrainWhite platform website.
 
@@ -26,8 +26,8 @@ const chatSchema = z.object({
   history: z
     .array(
       z.object({
-        role: z.enum(["user", "assistant"]),
-        content: z.string().max(1000),
+        role: z.literal("user"),
+        content: z.string().min(1).max(1000),
       })
     )
     .max(8)
@@ -40,6 +40,8 @@ const MAX_REQUESTS_PER_WINDOW = 30;
 export async function POST(req: NextRequest) {
   const limited = await enforceIpRateLimit(req, "support-chat", MAX_REQUESTS_PER_WINDOW, WINDOW_MS);
   if (limited) return limited;
+  const tooLarge = rejectOversizedBody(req);
+  if (tooLarge) return tooLarge;
 
   const parsed = chatSchema.safeParse(await readJson(req));
   if (!parsed.success) {

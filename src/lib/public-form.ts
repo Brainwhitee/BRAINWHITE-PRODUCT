@@ -1,10 +1,30 @@
 // Shared helpers for unauthenticated public endpoints (support chat, book-demo).
+import { isIP } from "node:net";
 import { NextResponse } from "next/server";
 import { rateLimitDb } from "@/lib/rate-limit";
 
+// Prefers headers set by the platform edge (x-real-ip, x-vercel-forwarded-for) over the
+// client-controllable x-forwarded-for. Anything that is not a valid IP shares one bucket.
 export function clientIpFromRequest(req: Request): string {
-  const forwarded = req.headers.get("x-forwarded-for") ?? req.headers.get("x-real-ip");
-  return (forwarded ?? "unknown").split(",")[0].trim().slice(0, 64) || "unknown";
+  const candidates = [
+    req.headers.get("x-real-ip"),
+    req.headers.get("x-vercel-forwarded-for"),
+    req.headers.get("x-forwarded-for"),
+  ];
+  for (const value of candidates) {
+    const ip = value?.split(",")[0].trim();
+    if (ip && isIP(ip) !== 0) return ip;
+  }
+  return "unknown";
+}
+
+export const MAX_BODY_BYTES = 16 * 1024;
+
+// Returns a 413 response when the declared Content-Length exceeds the cap, otherwise null.
+export function rejectOversizedBody(req: Request): NextResponse | null {
+  const declared = Number(req.headers.get("content-length") ?? "0");
+  if (Number.isFinite(declared) && declared <= MAX_BODY_BYTES) return null;
+  return NextResponse.json({ error: "Request is too large." }, { status: 413 });
 }
 
 // Returns a 429 response when the per-IP budget for `scope` is exhausted, otherwise null.
