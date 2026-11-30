@@ -3,6 +3,7 @@
 // tests can run every path inside a rolled-back transaction.
 import bcrypt from "bcryptjs";
 import { z } from "zod";
+import type { Prisma } from "@prisma/client";
 import { db, type DbClient } from "@/lib/db";
 import { appUrl, isEmailConfigured } from "@/lib/config";
 import { clearLoginFailures, isLockedOut, recordLoginFailure } from "@/lib/rate-limit";
@@ -26,6 +27,7 @@ export const passwordSchema = z
   .min(8, "Password must be at least 8 characters")
   .max(200);
 
+const GITHUB_NOREPLY_DOMAIN = "@users.noreply.github.com";
 const PASSWORD_RESET_TTL_MS = 60 * 60 * 1000; // 1 hour
 const EMAIL_VERIFICATION_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 export const LOGIN_LOCKOUT_THRESHOLD = 5;
@@ -52,6 +54,11 @@ export async function signupWithPassword(
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0].message };
   const { orgName, name, password } = parsed.data;
   const email = parsed.data.email.toLowerCase();
+
+  // GitHub no-reply addresses are synthesized for OAuth users with a private email; they cannot
+  // receive mail, so they must not be claimable through password signup.
+  if (email.endsWith(GITHUB_NOREPLY_DOMAIN))
+    return { ok: false, error: "Use a real email address you can receive mail at." };
 
   if (await client.user.findUnique({ where: { email } }))
     return { ok: false, error: "An account with this email already exists. Sign in instead." };
@@ -245,7 +252,46 @@ export type OAuthProfile = {
 // then by the stable GitHub user id, otherwise create an org + owner account.
 // An existing account is never linked by an email the provider has not verified, and never by
 // GitHub username (usernames are mutable and can be reassigned).
+class OAuthLinkConflict extends Error {}
+
+const isUniqueViolation = (e: unknown) =>
+  typeof e === "object" && e !== null && (e as { code?: unknown }).code === "P2002";
+
+// Run fn atomically: in a new transaction on the singleton client, or inside the caller's
+// transaction when one is already open.
+function atomically<T>(client: DbClient, fn: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
+  return "$transaction" in client ? client.$transaction((tx) => fn(tx)) : fn(client);
+}
+
+// Insert an OAuthAccount without aborting an open transaction when another request has just
+// created the same provider identity (ON CONFLICT DO NOTHING). A lost race is reported so the
+// caller can re-run the lookup instead of failing.
+async function claimOAuthAccount(
+  client: DbClient,
+  data: { provider: string; providerUserId: string; userId: string; email: string }
+): Promise<void> {
+  const { count } = await client.oAuthAccount.createMany({ data: [data], skipDuplicates: true });
+  if (count === 0) throw new OAuthLinkConflict();
+}
+
 export async function resolveOAuthUser(
+  client: DbClient,
+  profile: OAuthProfile,
+  mode: "login" | "signup"
+): Promise<Result<{ userId: string; linked: boolean }>> {
+  try {
+    return await resolveOAuthUserOnce(client, profile, mode);
+  } catch (e) {
+    // A concurrent request created the same identity. Re-run the lookup once; it now finds the
+    // row. A raw unique violation inside a caller-owned transaction has already aborted it, so
+    // only retry that case on the top-level client.
+    const retryable = e instanceof OAuthLinkConflict || (isUniqueViolation(e) && "$transaction" in client);
+    if (!retryable) throw e;
+    return resolveOAuthUserOnce(client, { ...profile }, mode);
+  }
+}
+
+async function resolveOAuthUserOnce(
   client: DbClient,
   profile: OAuthProfile,
   mode: "login" | "signup"
@@ -288,33 +334,47 @@ export async function resolveOAuthUser(
       if (byEmail.status !== "ACTIVE")
         return { ok: false, error: "This account has been deactivated" };
 
-      await client.oAuthAccount.create({
-        data: {
+      await atomically(client, async (tx) => {
+        await claimOAuthAccount(tx, {
           provider: profile.provider,
           providerUserId: profile.providerUserId,
           userId: byEmail.id,
           email: normalizedEmail,
-        },
-      });
-
-      const updateData: { emailVerifiedAt?: Date; passwordHash?: null; githubUsername?: string | null; githubUserId?: string | null } = {};
-      if (!byEmail.emailVerifiedAt) {
-        // The password on a never-verified account may have been set by someone who does not own
-        // the mailbox. Drop it and its sessions; the verified owner can set a new one via reset.
-        updateData.emailVerifiedAt = new Date();
-        updateData.passwordHash = null;
-        await client.session.deleteMany({ where: { userId: byEmail.id } });
-      }
-      if (profile.provider === "GITHUB" && !byEmail.githubUserId) {
-        updateData.githubUsername = profile.username;
-        updateData.githubUserId = profile.providerUserId;
-      }
-      if (Object.keys(updateData).length > 0) {
-        await client.user.update({
-          where: { id: byEmail.id },
-          data: updateData,
         });
-      }
+
+        const isCurrentGithub = profile.provider === "GITHUB" && byEmail.githubUserId === profile.providerUserId;
+        const updateData: Prisma.UserUpdateInput = {};
+        if (!byEmail.emailVerifiedAt) {
+          // Taking over an account whose email was never verified: whoever created it may not
+          // own the mailbox. Drop every credential and link that was set up before verification,
+          // keeping only the identity that just proved ownership of the email.
+          updateData.emailVerifiedAt = new Date();
+          updateData.passwordHash = null;
+          await tx.session.deleteMany({ where: { userId: byEmail.id } });
+          await tx.authToken.deleteMany({ where: { userId: byEmail.id } });
+          await tx.oAuthAccount.deleteMany({
+            where: {
+              userId: byEmail.id,
+              NOT: { provider: profile.provider, providerUserId: profile.providerUserId },
+            },
+          });
+          if (profile.provider === "GITHUB") {
+            updateData.githubUserId = profile.providerUserId;
+            updateData.githubUsername = profile.username;
+            if (!isCurrentGithub) updateData.githubTokenEnc = null;
+          } else {
+            updateData.githubUserId = null;
+            updateData.githubUsername = null;
+            updateData.githubTokenEnc = null;
+          }
+        } else if (profile.provider === "GITHUB" && !byEmail.githubUserId) {
+          updateData.githubUsername = profile.username;
+          updateData.githubUserId = profile.providerUserId;
+        }
+        if (Object.keys(updateData).length > 0) {
+          await tx.user.update({ where: { id: byEmail.id }, data: updateData });
+        }
+      });
       return { ok: true, data: { userId: byEmail.id, linked: true } };
     }
   }
@@ -326,13 +386,11 @@ export async function resolveOAuthUser(
       if (byGithub.status !== "ACTIVE")
         return { ok: false, error: "This account has been deactivated" };
 
-      await client.oAuthAccount.create({
-        data: {
-          provider: "GITHUB",
-          providerUserId: profile.providerUserId,
-          userId: byGithub.id,
-          email: (profile.email || byGithub.email).toLowerCase(),
-        },
+      await claimOAuthAccount(client, {
+        provider: "GITHUB",
+        providerUserId: profile.providerUserId,
+        userId: byGithub.id,
+        email: (profile.email || byGithub.email).toLowerCase(),
       });
       return { ok: true, data: { userId: byGithub.id, linked: true } };
     }
@@ -340,7 +398,7 @@ export async function resolveOAuthUser(
 
   // Fallback for GitHub users whose email is private: assign a valid GitHub no-reply email
   if (!profile.email && profile.provider === "GITHUB" && profile.username) {
-    const noreply = `${profile.username.toLowerCase()}@users.noreply.github.com`;
+    const noreply = `${profile.username.toLowerCase()}${GITHUB_NOREPLY_DOMAIN}`;
     // Never link to an existing account through this synthesized address.
     if (await client.user.findUnique({ where: { email: noreply } }))
       return {
@@ -368,30 +426,32 @@ export async function resolveOAuthUser(
   for (let i = 2; await client.organisation.findUnique({ where: { slug } }); i++) {
     slug = `${base}-${i}`;
   }
-  const org = await client.organisation.create({
-    data: { name: `${displayName}'s Workspace`, slug },
-  });
-  const user = await client.user.create({
-    data: {
-      orgId: org.id,
-      name: displayName,
-      email,
-      role: "OWNER",
-      emailVerifiedAt: new Date(),
-      githubUsername: profile.provider === "GITHUB" ? profile.username : undefined,
-      githubUserId: profile.provider === "GITHUB" ? profile.providerUserId : undefined,
-    },
-  });
-  await client.oAuthAccount.create({
-    data: {
+  // Org, owner and link are created together so a lost race leaves no orphan workspace.
+  const createdId = await atomically(client, async (tx) => {
+    const org = await tx.organisation.create({
+      data: { name: `${displayName}'s Workspace`, slug },
+    });
+    const user = await tx.user.create({
+      data: {
+        orgId: org.id,
+        name: displayName,
+        email,
+        role: "OWNER",
+        emailVerifiedAt: new Date(),
+        githubUsername: profile.provider === "GITHUB" ? profile.username : undefined,
+        githubUserId: profile.provider === "GITHUB" ? profile.providerUserId : undefined,
+      },
+    });
+    await claimOAuthAccount(tx, {
       provider: profile.provider,
       providerUserId: profile.providerUserId,
       userId: user.id,
       email,
-    },
+    });
+    return user.id;
   });
 
-  return { ok: true, data: { userId: user.id, linked: false } };
+  return { ok: true, data: { userId: createdId, linked: false } };
 }
 
 // ---------- Transactional helpers (used by route handlers / server actions) ----------
