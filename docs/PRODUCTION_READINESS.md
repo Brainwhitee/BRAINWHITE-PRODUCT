@@ -20,7 +20,7 @@ Agents: read this before every task and update it when you change anything below
 | Var | Required in prod | Where to get it | If missing |
 |---|---|---|---|
 | DATABASE_URL | yes | Neon/Supabase/Vercel Postgres | app refuses to start |
-| ENCRYPTION_KEY | yes | `openssl rand -hex 32` | app refuses to start |
+| ENCRYPTION_KEY | yes | `openssl rand -hex 32` (exactly 64 hex chars) | app refuses to start (checked in src/instrumentation-node.ts); no fallback key exists. Rotating it makes stored GitHub PATs unreadable, so orgs must re-save them |
 | APP_URL | yes | your production URL | email links break |
 | GITHUB_WEBHOOK_SECRET | yes | you choose, set in GitHub webhook | webhook rejected |
 | AUTO_SYNC_ON_PUSH | no | set to `true` to enable | off: pushes do not trigger a sync (default, safe on deploy) |
