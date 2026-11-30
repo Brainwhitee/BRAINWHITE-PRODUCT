@@ -3,6 +3,9 @@ import { createPrivateKey } from "crypto";
 import { db } from "../db";
 import { decrypt } from "../crypto";
 
+export const GITHUB_FETCH_TIMEOUT_MS = 10_000;
+const timeout = () => AbortSignal.timeout(GITHUB_FETCH_TIMEOUT_MS);
+
 export function isGitHubAppConfigured(): boolean {
   return Boolean(process.env.GITHUB_APP_ID && process.env.GITHUB_APP_PRIVATE_KEY);
 }
@@ -56,6 +59,7 @@ export async function verifyInstallationOwnership(code: string, installationId: 
       method: "POST",
       headers: { Accept: "application/json", "Content-Type": "application/json", "User-Agent": "brainwhite" },
       body: JSON.stringify({ client_id: clientId, client_secret: clientSecret, code }),
+      signal: timeout(),
     });
     if (!tokenRes.ok) return "unavailable";
     const tokenData = (await tokenRes.json()) as { access_token?: string };
@@ -68,6 +72,7 @@ export async function verifyInstallationOwnership(code: string, installationId: 
           Accept: "application/vnd.github+json",
           "User-Agent": "brainwhite",
         },
+        signal: timeout(),
       });
       if (!res.ok) return "unavailable";
       const data = (await res.json()) as { installations?: { id: number }[] };
@@ -102,6 +107,7 @@ export async function getInstallationAccessToken(installationId: string): Promis
         Accept: "application/vnd.github+json",
         "User-Agent": "brainwhite",
       },
+      signal: timeout(),
     });
 
     if (!res.ok) {

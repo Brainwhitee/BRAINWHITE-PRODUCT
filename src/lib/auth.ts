@@ -28,6 +28,10 @@ export async function destroySession() {
   jar.delete(COOKIE);
 }
 
+export async function getSessionToken(): Promise<string | null> {
+  return (await cookies()).get(COOKIE)?.value ?? null;
+}
+
 export async function getUser() {
   const token = (await cookies()).get(COOKIE)?.value;
   if (!token) return null;

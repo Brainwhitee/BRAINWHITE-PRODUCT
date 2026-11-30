@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { NextRequest } from "next/server";
 import { testDb } from "tests/setup";
 import { newToken, sha256 } from "@/lib/crypto";
+import { INSTALL_STATE_COOKIE, issueInstallState } from "@/lib/domain/github-app-state";
 
 let sessionToken: string | undefined;
 vi.mock("next/headers", () => ({
@@ -20,11 +21,22 @@ async function makeUser(role: string, tag = "a") {
   const user = await testDb.user.create({ data: { orgId: org.id, name: role, email: `${tag}-${role}-${s}@example.com`, role } });
   return { org, user };
 }
+let subject: { userId: string; orgId: string } | undefined;
 async function login(userId: string) {
   sessionToken = newToken();
+  const u = await testDb.user.findUniqueOrThrow({ where: { id: userId } });
+  subject = { userId, orgId: u.orgId };
   await testDb.session.create({ data: { userId, tokenHash: sha256(sessionToken), expiresAt: new Date(Date.now() + 3600_000) } });
 }
-const call = (qs: string) => GET(new NextRequest(`http://localhost:3000/api/github/app/callback?${qs}`));
+// Default: a flow started by the current session (valid cookie + matching state). Override to attack it.
+type CallOpts = { state?: string | null; cookie?: string | null };
+function call(qs: string, opts: CallOpts = {}) {
+  const started = sessionToken && subject ? issueInstallState({ sessionToken, ...subject }) : undefined;
+  const state = opts.state === undefined ? started?.nonce : opts.state;
+  const cookie = opts.cookie === undefined ? started?.cookieValue : opts.cookie;
+  const url = `http://localhost:3000/api/github/app/callback?${qs}${state ? `&state=${state}` : ""}`;
+  return GET(new NextRequest(url, cookie ? { headers: { cookie: `${INSTALL_STATE_COOKIE}=${cookie}` } } : undefined));
+}
 const loc = (r: Response) => new URL(r.headers.get("location")!);
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 
@@ -46,6 +58,7 @@ function mockGitHub(userInstallations: number[], opts: { badCode?: boolean } = {
 
 beforeEach(() => {
   sessionToken = undefined;
+  subject = undefined;
   process.env.GITHUB_APP_CLIENT_ID = "app-client";
   process.env.GITHUB_APP_CLIENT_SECRET = "app-secret";
   delete process.env.GITHUB_APP_ID;
@@ -155,5 +168,78 @@ describe("GET /api/github/app/callback", () => {
     await call("installation_id=777&code=abc");
     expect((await testDb.organisation.findUnique({ where: { id: a.org.id } }))?.githubInstallationId).toBe("777");
     expect((await testDb.organisation.findUnique({ where: { id: b.org.id } }))?.githubInstallationId).toBeNull();
+  });
+
+  describe("install state binding", () => {
+    async function setup() {
+      const { org, user } = await makeUser("OWNER");
+      await login(user.id);
+      const fetchMock = mockGitHub([222]);
+      return { org, user, fetchMock };
+    }
+    const expectRejected = async (orgId: string, res: Response, fetchMock: ReturnType<typeof mockGitHub>) => {
+      expect(loc(res).searchParams.get("error")).toBe("invalid_install_state");
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect((await testDb.organisation.findUnique({ where: { id: orgId } }))?.githubInstallationId).toBeNull();
+      expect(res.headers.get("set-cookie")).toContain(`${INSTALL_STATE_COOKIE}=;`);
+    };
+
+    it("rejects a callback with no state parameter", async () => {
+      const { org, fetchMock } = await setup();
+      const started = issueInstallState({ sessionToken: sessionToken!, ...subject! });
+      const res = await call("installation_id=222&code=abc", { state: null, cookie: started.cookieValue });
+      await expectRejected(org.id, res, fetchMock);
+    });
+
+    it("rejects a callback with no state cookie (attacker-crafted link)", async () => {
+      const { org, fetchMock } = await setup();
+      const res = await call("installation_id=222&code=abc", { state: "attacker-nonce", cookie: null });
+      await expectRejected(org.id, res, fetchMock);
+    });
+
+    it("rejects a state that does not match the cookie", async () => {
+      const { org, fetchMock } = await setup();
+      const res = await call("installation_id=222&code=abc", { state: newToken() });
+      await expectRejected(org.id, res, fetchMock);
+    });
+
+    it("rejects state issued to another user", async () => {
+      const { org, fetchMock } = await setup();
+      const other = await makeUser("OWNER", "other");
+      const theirs = issueInstallState({ sessionToken: newToken(), userId: other.user.id, orgId: other.org.id });
+      const res = await call("installation_id=222&code=abc", { state: theirs.nonce, cookie: theirs.cookieValue });
+      await expectRejected(org.id, res, fetchMock);
+    });
+
+    it("rejects state issued for the same user under a different session", async () => {
+      const { org, user, fetchMock } = await setup();
+      const old = issueInstallState({ sessionToken: newToken(), userId: user.id, orgId: org.id });
+      const res = await call("installation_id=222&code=abc", { state: old.nonce, cookie: old.cookieValue });
+      await expectRejected(org.id, res, fetchMock);
+    });
+
+    it("rejects an expired state", async () => {
+      const { org, fetchMock } = await setup();
+      const old = issueInstallState({ sessionToken: sessionToken!, ...subject! }, Date.now() - 11 * 60_000);
+      const res = await call("installation_id=222&code=abc", { state: old.nonce, cookie: old.cookieValue });
+      await expectRejected(org.id, res, fetchMock);
+    });
+
+    it("rejects a tampered cookie expiry", async () => {
+      const { org, fetchMock } = await setup();
+      const old = issueInstallState({ sessionToken: sessionToken!, ...subject! }, Date.now() - 11 * 60_000);
+      const [, nonce, mac] = old.cookieValue.split(".");
+      const forged = `${Math.floor(Date.now() / 1000) + 600}.${nonce}.${mac}`;
+      const res = await call("installation_id=222&code=abc", { state: nonce, cookie: forged });
+      await expectRejected(org.id, res, fetchMock);
+    });
+
+    it("accepts a valid state and clears the cookie", async () => {
+      const { org } = await setup();
+      const res = await call("installation_id=222&code=abc");
+      expect(loc(res).searchParams.get("installed")).toBe("true");
+      expect(res.headers.get("set-cookie")).toContain(`${INSTALL_STATE_COOKIE}=;`);
+      expect((await testDb.organisation.findUnique({ where: { id: org.id } }))?.githubInstallationId).toBe("222");
+    });
   });
 });
