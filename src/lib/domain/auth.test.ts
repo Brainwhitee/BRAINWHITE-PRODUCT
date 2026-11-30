@@ -10,6 +10,7 @@ import {
   verifyEmailWithToken,
   resolveOAuthUser,
   type SignupInput,
+  type OAuthProfile,
 } from "@/lib/domain/auth";
 
 describe("Auth domain", () => {
@@ -316,4 +317,163 @@ describe("Auth domain", () => {
       });
     });
   });
-});
+
+  describe("OAuth login vs signup separation", () => {
+    const uniq = () => `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const profile = (over: Partial<OAuthProfile>): OAuthProfile => ({
+      provider: "GOOGLE",
+      providerUserId: `pid-${uniq()}`,
+      email: `p-${uniq()}@example.com`,
+      emailVerified: true,
+      name: "Profile User",
+      username: null,
+      accessToken: "token",
+      ...over,
+    });
+
+    it("login with unknown email returns oauth_no_account and creates no rows", async () => {
+      await runInTransaction(async (tx: TestTransactionClient) => {
+        const marker = `Ghost${uniq().replace(/-/g, "")}`;
+        const p = profile({ name: marker });
+        const result = await resolveOAuthUser(tx, p, "login");
+        expect(result.ok).toBe(false);
+        if (!result.ok) expect(result.code).toBe("oauth_no_account");
+        expect(await tx.user.findUnique({ where: { email: p.email!.toLowerCase() } })).toBeNull();
+        expect(await tx.oAuthAccount.findMany({ where: { providerUserId: p.providerUserId } })).toHaveLength(0);
+        expect(await tx.organisation.findMany({ where: { name: { contains: marker } } })).toHaveLength(0);
+      });
+    });
+
+    it("signup with a new email creates organisation, OWNER user and OAuthAccount", async () => {
+      await runInTransaction(async (tx: TestTransactionClient) => {
+        const marker = `Fresh${uniq().replace(/-/g, "")}`;
+        const p = profile({ name: marker, email: `Fresh-${uniq()}@Example.com` });
+        const result = await resolveOAuthUser(tx, p, "signup");
+        expect(result.ok).toBe(true);
+        if (!result.ok) return;
+        expect(result.data.linked).toBe(false);
+        const user = await tx.user.findUnique({ where: { id: result.data.userId } });
+        expect(user?.role).toBe("OWNER");
+        expect(user?.email).toBe(p.email!.toLowerCase());
+        expect(user?.emailVerifiedAt).not.toBeNull();
+        const org = await tx.organisation.findUnique({ where: { id: user!.orgId } });
+        expect(org?.name).toContain(marker);
+        const oauth = await tx.oAuthAccount.findUnique({
+          where: { provider_providerUserId: { provider: p.provider, providerUserId: p.providerUserId } },
+        });
+        expect(oauth?.userId).toBe(user!.id);
+      });
+    });
+
+    it("signup with an existing email is rejected and creates no OAuthAccount or org", async () => {
+      await runInTransaction(async (tx: TestTransactionClient) => {
+        const email = `exists-${uniq()}@example.com`;
+        await signupWithPassword(tx, { orgName: "Existing Org", name: "Existing", email, password: "password123" });
+        const marker = `Dup${uniq().replace(/-/g, "")}`;
+        const p = profile({ email, name: marker });
+        const orgsBefore = await tx.organisation.count();
+        const result = await resolveOAuthUser(tx, p, "signup");
+        expect(result.ok).toBe(false);
+        if (!result.ok) {
+          expect(result.error).toBe("An account with this email already exists. Please log in instead.");
+        }
+        expect(await tx.oAuthAccount.findMany({ where: { providerUserId: p.providerUserId } })).toHaveLength(0);
+        expect(await tx.organisation.findMany({ where: { name: { contains: marker } } })).toHaveLength(0);
+        expect(await tx.organisation.count()).toBe(orgsBefore);
+        const user = await tx.user.findUnique({ where: { email } });
+        expect(user?.githubUserId).toBeNull();
+      });
+    });
+
+    it("signup with an existing githubUserId (different email) is rejected without linking", async () => {
+      await runInTransaction(async (tx: TestTransactionClient) => {
+        const ghId = `gh-${uniq()}`;
+        const existing = await signupWithPassword(tx, {
+          orgName: "GH Org",
+          name: "GH User",
+          email: `gh-${uniq()}@example.com`,
+          password: "password123",
+        });
+        expect(existing.ok).toBe(true);
+        if (!existing.ok) return;
+        await tx.user.update({
+          where: { id: existing.data.userId },
+          data: { githubUserId: ghId, githubUsername: `ghuser-${uniq()}` },
+        });
+        const p = profile({
+          provider: "GITHUB",
+          providerUserId: ghId,
+          email: `other-${uniq()}@example.com`,
+          username: `someone-${uniq()}`,
+        });
+        const result = await resolveOAuthUser(tx, p, "signup");
+        expect(result.ok).toBe(false);
+        if (!result.ok) {
+          expect(result.error).toBe("An account with this email already exists. Please log in instead.");
+        }
+        expect(await tx.oAuthAccount.findMany({ where: { providerUserId: ghId } })).toHaveLength(0);
+        expect(await tx.user.findUnique({ where: { email: p.email!.toLowerCase() } })).toBeNull();
+      });
+    });
+
+    it("login with an existing email links the account and returns ok", async () => {
+      await runInTransaction(async (tx: TestTransactionClient) => {
+        const email = `login-ok-${uniq()}@example.com`;
+        const created = await signupWithPassword(tx, { orgName: "Login Org", name: "Login", email, password: "password123" });
+        expect(created.ok).toBe(true);
+        if (!created.ok) return;
+        const p = profile({ email });
+        const result = await resolveOAuthUser(tx, p, "login");
+        expect(result.ok).toBe(true);
+        if (result.ok) expect(result.data.userId).toBe(created.data.userId);
+        const oauth = await tx.oAuthAccount.findMany({ where: { providerUserId: p.providerUserId } });
+        expect(oauth).toHaveLength(1);
+        expect(oauth[0].userId).toBe(created.data.userId);
+      });
+    });
+
+    it("login with an already linked OAuthAccount returns ok", async () => {
+      await runInTransaction(async (tx: TestTransactionClient) => {
+        const p = profile({});
+        const signedUp = await resolveOAuthUser(tx, p, "signup");
+        expect(signedUp.ok).toBe(true);
+        if (!signedUp.ok) return;
+        const result = await resolveOAuthUser(tx, p, "login");
+        expect(result.ok).toBe(true);
+        if (result.ok) {
+          expect(result.data.userId).toBe(signedUp.data.userId);
+          expect(result.data.linked).toBe(true);
+        }
+      });
+    });
+
+    it("rejects a deactivated user in login and signup modes", async () => {
+      await runInTransaction(async (tx: TestTransactionClient) => {
+        const email = `deact-${uniq()}@example.com`;
+        const created = await signupWithPassword(tx, { orgName: "Deact Org", name: "Deact", email, password: "password123" });
+        expect(created.ok).toBe(true);
+        if (!created.ok) return;
+        await tx.user.update({ where: { id: created.data.userId }, data: { status: "DEACTIVATED" } });
+        for (const mode of ["login", "signup"] as const) {
+          const p = profile({ email });
+          const result = await resolveOAuthUser(tx, p, mode);
+          expect(result.ok).toBe(false);
+          if (!result.ok) expect(result.error).toBe("This account has been deactivated");
+          expect(await tx.oAuthAccount.findMany({ where: { providerUserId: p.providerUserId } })).toHaveLength(0);
+        }
+      });
+    });
+
+    it("rejects login for a deactivated user with an existing OAuthAccount", async () => {
+      await runInTransaction(async (tx: TestTransactionClient) => {
+        const p = profile({});
+        const signedUp = await resolveOAuthUser(tx, p, "signup");
+        expect(signedUp.ok).toBe(true);
+        if (!signedUp.ok) return;
+        await tx.user.update({ where: { id: signedUp.data.userId }, data: { status: "DEACTIVATED" } });
+        const result = await resolveOAuthUser(tx, p, "login");
+        expect(result.ok).toBe(false);
+        if (!result.ok) expect(result.error).toBe("This account has been deactivated");
+      });
+    });
+  });});
