@@ -123,15 +123,15 @@ export function ProfileDropdown({
               Availability Status
             </span>
             <div className="grid grid-cols-3 gap-1 px-1">
-              {[
+              {([
                 { id: "online", label: "Online", color: "bg-white" },
                 { id: "busy", label: "In Focus", color: "bg-white/60" },
                 { id: "away", label: "Away", color: "bg-white/40" },
-              ].map((s) => (
+              ] as const).map((s) => (
                 <button
                   key={s.id}
                   type="button"
-                  onClick={() => setStatus(s.id as any)}
+                  onClick={() => setStatus(s.id)}
                   className={cn(
                     "flex items-center justify-center gap-1.5 py-1 px-1.5 rounded-lg text-[10px] font-mono transition-all border",
                     status === s.id

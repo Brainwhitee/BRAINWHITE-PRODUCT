@@ -45,7 +45,7 @@ export function FaqSection() {
                 Private Beta Design Partner
               </div>
               <h2 className="text-3xl md:text-4xl font-medium tracking-tight text-white mb-6">
-                We're onboarding select engineering teams now
+                We&apos;re onboarding select engineering teams now
               </h2>
               <p className="text-white/60 mb-8 leading-relaxed text-base sm:text-lg">
                 BrainWhite is actively deployed with leading engineering pods. Partner with us to eliminate senior developer ramp-up drag and gain full visibility into developer readiness.
@@ -64,7 +64,7 @@ export function FaqSection() {
         {/* FAQ Header */}
         <div className="text-center mb-16">
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/5 border border-white/10 text-white/70 text-xs font-mono uppercase tracking-widest mb-4">
-            <span>// ARCHITECTURAL FAQ</span>
+            <span>{"// ARCHITECTURAL FAQ"}</span>
           </div>
           <h2 className="text-3xl md:text-5xl font-medium tracking-tight text-white">Frequently Asked Questions</h2>
         </div>
@@ -113,7 +113,7 @@ export function FaqSection() {
                     style={{ backfaceVisibility: "hidden", transform: "rotateY(180deg)" }}
                   >
                     <div className="font-mono text-xs text-[#ff4400] uppercase tracking-widest">
-                      // Architectural Answer
+                      {"// Architectural Answer"}
                     </div>
                     <p className="text-sm md:text-base leading-relaxed text-white/80 font-mono">
                       {faq.answer}
