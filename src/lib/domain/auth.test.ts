@@ -1,3 +1,5 @@
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { describe, it, expect } from "vitest";
 import { runInTransaction, type TestTransactionClient } from "tests/setup";
 import { newToken, sha256 } from "@/lib/crypto";
@@ -282,7 +284,7 @@ describe("Auth domain", () => {
       });
     });
 
-    it("rejects signup when email already registered", async () => {
+    it("signup mode links an existing account by verified email instead of creating a duplicate", async () => {
       await runInTransaction(async (tx: TestTransactionClient) => {
         const email = `dup-oauth-${Date.now()}@example.com`;
         await signupWithPassword(tx, { orgName: "Dup Org", name: "User", email, password: "password123" });
@@ -295,12 +297,17 @@ describe("Auth domain", () => {
           username: null,
           accessToken: "token",
         }, "signup");
-        expect(result.ok).toBe(false);
-        if (!result.ok) expect(result.error).toContain("already exists");
+        expect(result.ok).toBe(true);
+        const existing = await tx.user.findUniqueOrThrow({ where: { email } });
+        if (result.ok) {
+          expect(result.data.linked).toBe(true);
+          expect(result.data.userId).toBe(existing.id);
+        }
+        expect(await tx.user.count({ where: { email } })).toBe(1);
       });
     });
 
-    it("rejects login when no account exists", async () => {
+    it("login mode provisions a new workspace when no account exists", async () => {
       await runInTransaction(async (tx: TestTransactionClient) => {
         const result = await resolveOAuthUser(tx, {
           provider: "GOOGLE",
@@ -311,9 +318,157 @@ describe("Auth domain", () => {
           username: null,
           accessToken: "token",
         }, "login");
+        expect(result.ok).toBe(true);
+        if (result.ok) {
+          expect(result.data.linked).toBe(false);
+          const user = await tx.user.findUniqueOrThrow({ where: { id: result.data.userId } });
+          expect(user.role).toBe("OWNER");
+          expect(user.emailVerifiedAt).not.toBeNull();
+        }
+      });
+    });
+
+    it("persists the link and signs the same user in on the next login", async () => {
+      await runInTransaction(async (tx: TestTransactionClient) => {
+        const email = `persist-${Date.now()}@example.com`;
+        const signup = await signupWithPassword(tx, { orgName: "Persist Org", name: "Owner", email, password: "password123" });
+        if (!signup.ok) throw new Error("signup failed");
+        const profile = { provider: "GOOGLE" as const, providerUserId: "google-persist-1", email, emailVerified: true, name: "Owner", username: null, accessToken: "t" };
+        const first = await resolveOAuthUser(tx, profile, "login");
+        const second = await resolveOAuthUser(tx, profile, "login");
+        expect(first.ok && second.ok).toBe(true);
+        if (first.ok && second.ok) expect(second.data.userId).toBe(first.data.userId);
+        const rows = await tx.oAuthAccount.findMany({ where: { provider: "GOOGLE", providerUserId: "google-persist-1" } });
+        expect(rows).toHaveLength(1);
+        expect(rows[0].userId).toBe(signup.data.userId);
+        const user = await tx.user.findUniqueOrThrow({ where: { id: signup.data.userId } });
+        expect(user.emailVerifiedAt).not.toBeNull();
+      });
+    });
+
+    it("refuses to link an existing account when the provider email is unverified", async () => {
+      await runInTransaction(async (tx: TestTransactionClient) => {
+        const email = `victim-${Date.now()}@example.com`;
+        const signup = await signupWithPassword(tx, { orgName: "Victim Org", name: "Victim", email, password: "password123" });
+        if (!signup.ok) throw new Error("signup failed");
+        const result = await resolveOAuthUser(tx, {
+          provider: "GOOGLE",
+          providerUserId: "google-unverified-1",
+          email,
+          emailVerified: false,
+          name: "Someone Else",
+          username: null,
+          accessToken: "t",
+        }, "login");
         expect(result.ok).toBe(false);
-        if (!result.ok) expect(result.code).toBe("oauth_no_account");
+        if (!result.ok) expect(result.code).toBe("oauth_email_unverified");
+        expect(await tx.oAuthAccount.count({ where: { providerUserId: "google-unverified-1" } })).toBe(0);
+        const user = await tx.user.findUniqueOrThrow({ where: { id: signup.data.userId } });
+        expect(user.passwordHash).not.toBeNull();
+      });
+    });
+
+    it("does not create an account for an unverified email", async () => {
+      await runInTransaction(async (tx: TestTransactionClient) => {
+        const email = `unverified-new-${Date.now()}@example.com`;
+        const result = await resolveOAuthUser(tx, {
+          provider: "GOOGLE",
+          providerUserId: "google-unverified-2",
+          email,
+          emailVerified: false,
+          name: "New",
+          username: null,
+          accessToken: "t",
+        }, "signup");
+        expect(result.ok).toBe(false);
+        if (!result.ok) expect(result.code).toBe("oauth_email_unverified");
+        expect(await tx.user.count({ where: { email } })).toBe(0);
+      });
+    });
+
+    it("does not mark a linked user verified from an unverified provider email", async () => {
+      await runInTransaction(async (tx: TestTransactionClient) => {
+        const email = `linked-unv-${Date.now()}@example.com`;
+        const signup = await signupWithPassword(tx, { orgName: "Linked Org", name: "Linked", email, password: "password123" });
+        if (!signup.ok) throw new Error("signup failed");
+        await tx.oAuthAccount.create({ data: { provider: "GOOGLE", providerUserId: "google-linked-unv", userId: signup.data.userId, email } });
+        await tx.user.update({ where: { id: signup.data.userId }, data: { emailVerifiedAt: null } });
+        const result = await resolveOAuthUser(tx, {
+          provider: "GOOGLE", providerUserId: "google-linked-unv", email, emailVerified: false, name: "Linked", username: null, accessToken: "t",
+        }, "login");
+        expect(result.ok).toBe(true);
+        const user = await tx.user.findUniqueOrThrow({ where: { id: signup.data.userId } });
+        expect(user.emailVerifiedAt).toBeNull();
+      });
+    });
+
+    it("drops the password and sessions of a never-verified account when the verified owner links", async () => {
+      await runInTransaction(async (tx: TestTransactionClient) => {
+        const email = `preclaim-${Date.now()}@example.com`;
+        const signup = await signupWithPassword(tx, { orgName: "Pre Org", name: "Squatter", email, password: "password123" });
+        if (!signup.ok) throw new Error("signup failed");
+        await tx.user.update({ where: { id: signup.data.userId }, data: { emailVerifiedAt: null } });
+        await tx.session.create({ data: { userId: signup.data.userId, tokenHash: sha256(newToken()), expiresAt: new Date(Date.now() + 3_600_000) } });
+        const result = await resolveOAuthUser(tx, {
+          provider: "GOOGLE", providerUserId: "google-preclaim", email, emailVerified: true, name: "Owner", username: null, accessToken: "t",
+        }, "login");
+        expect(result.ok).toBe(true);
+        const user = await tx.user.findUniqueOrThrow({ where: { id: signup.data.userId } });
+        expect(user.passwordHash).toBeNull();
+        expect(user.emailVerifiedAt).not.toBeNull();
+        expect(await tx.session.count({ where: { userId: signup.data.userId } })).toBe(0);
+      });
+    });
+
+    it("never matches a GitHub login by username (cross-account)", async () => {
+      await runInTransaction(async (tx: TestTransactionClient) => {
+        const email = `ghowner-${Date.now()}@example.com`;
+        const signup = await signupWithPassword(tx, { orgName: "GH Org", name: "Owner", email, password: "password123" });
+        if (!signup.ok) throw new Error("signup failed");
+        await tx.user.update({ where: { id: signup.data.userId }, data: { githubUsername: "reused-name", githubUserId: "gh-id-owner" } });
+        const result = await resolveOAuthUser(tx, {
+          provider: "GITHUB", providerUserId: "gh-id-other", email: null, emailVerified: false, name: "Other", username: "Reused-Name", accessToken: "t",
+        }, "login");
+        expect(result.ok).toBe(true);
+        if (result.ok) {
+          expect(result.data.userId).not.toBe(signup.data.userId);
+          expect(result.data.linked).toBe(false);
+        }
+        expect(await tx.oAuthAccount.count({ where: { userId: signup.data.userId } })).toBe(0);
+      });
+    });
+
+    it("links a GitHub login by stable provider user id", async () => {
+      await runInTransaction(async (tx: TestTransactionClient) => {
+        const email = `ghid-${Date.now()}@example.com`;
+        const signup = await signupWithPassword(tx, { orgName: "GH Id Org", name: "Owner", email, password: "password123" });
+        if (!signup.ok) throw new Error("signup failed");
+        await tx.user.update({ where: { id: signup.data.userId }, data: { githubUsername: "old-name", githubUserId: "gh-id-stable" } });
+        const result = await resolveOAuthUser(tx, {
+          provider: "GITHUB", providerUserId: "gh-id-stable", email: null, emailVerified: false, name: "Owner", username: "renamed", accessToken: "t",
+        }, "login");
+        expect(result.ok).toBe(true);
+        if (result.ok) expect(result.data.userId).toBe(signup.data.userId);
+        expect(await tx.oAuthAccount.count({ where: { provider: "GITHUB", providerUserId: "gh-id-stable", userId: signup.data.userId } })).toBe(1);
+      });
+    });
+
+    it("does not link through the synthesized GitHub no-reply address", async () => {
+      await runInTransaction(async (tx: TestTransactionClient) => {
+        const noreply = "squat@users.noreply.github.com";
+        const signup = await signupWithPassword(tx, { orgName: "Squat Org", name: "Squatter", email: noreply, password: "password123" });
+        if (!signup.ok) throw new Error("signup failed");
+        const result = await resolveOAuthUser(tx, {
+          provider: "GITHUB", providerUserId: "gh-id-squat", email: null, emailVerified: false, name: "Real", username: "squat", accessToken: "t",
+        }, "login");
+        expect(result.ok).toBe(false);
+        expect(await tx.oAuthAccount.count({ where: { providerUserId: "gh-id-squat" } })).toBe(0);
       });
     });
   });
+
+  describe("removed endpoints", () => {
+    it("no longer ships the self-service verify-now route", () => {
+      expect(existsSync(join(process.cwd(), "src/app/api/auth/verify-now/route.ts"))).toBe(false);
+    });  });
 });

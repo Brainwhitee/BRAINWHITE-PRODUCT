@@ -71,7 +71,12 @@ export async function GET(req: NextRequest) {
       mode
     );
     if (!resolved.ok) {
-      const errCode = resolved.code === "oauth_no_email" ? "google_no_email" : "google_no_account";
+      const errCode =
+        resolved.code === "oauth_no_email"
+          ? "google_no_email"
+          : resolved.code === "oauth_email_unverified"
+            ? "google_email_unverified"
+            : "google_no_account";
       return fail(errCode);
     }
 

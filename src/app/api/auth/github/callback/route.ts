@@ -208,22 +208,20 @@ export async function GET(req: NextRequest) {
     }
 
     // 5. MODE = LOGIN / SIGNUP
-    let email = typeof gh.email === "string" && gh.email ? gh.email : null;
-
-    // Fetch verified primary email if not visible on profile
-    if (!email) {
-      try {
-        const emails = (await (
-          await fetch("https://api.github.com/user/emails", { headers: ghHeaders })
-        ).json()) as { email: string; primary: boolean; verified: boolean }[] | undefined;
+    // Only the primary, verified address from /user/emails is trusted. The profile email
+    // (gh.email) carries no verification flag and is ignored.
+    let email: string | null = null;
+    try {
+      const emailsRes = await fetch("https://api.github.com/user/emails", { headers: ghHeaders });
+      if (emailsRes.ok) {
+        const emails = (await emailsRes.json()) as { email: string; primary: boolean; verified: boolean }[] | undefined;
         const primary = Array.isArray(emails) ? emails.find((e) => e.primary && e.verified) : undefined;
         email = primary?.email ?? null;
-      } catch (e) {
-        console.warn("Could not fetch user emails from GitHub:", e);
       }
+    } catch (e) {
+      console.warn("Could not fetch user emails from GitHub:", e);
     }
-    const emailVerified = Boolean(email);
-
+    const emailVerified = email !== null;
     const resolved = await resolveOAuthUser(
       db,
       {
@@ -239,7 +237,12 @@ export async function GET(req: NextRequest) {
     );
 
     if (!resolved.ok) {
-      const errCode = resolved.code === "oauth_no_email" ? "github_no_email" : "github_no_account";
+      const errCode =
+        resolved.code === "oauth_no_email"
+          ? "github_no_email"
+          : resolved.code === "oauth_email_unverified"
+            ? "github_email_unverified"
+            : "github_no_account";
       return fail(errCode, resolved.error);
     }
 
