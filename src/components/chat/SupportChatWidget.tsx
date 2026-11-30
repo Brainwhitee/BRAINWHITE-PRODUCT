@@ -74,7 +74,7 @@ export function SupportChatWidget() {
       const botMsg: Message = {
         id: `b-${Date.now()}`,
         role: "assistant",
-        content: data.answer || "I'm having trouble retrieving an answer right now. Please try again.",
+        content: data.answer || data.error || "I'm having trouble retrieving an answer right now. Please try again.",
         provider: data.provider,
       };
 

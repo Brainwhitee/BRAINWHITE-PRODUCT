@@ -50,3 +50,10 @@ export const isGoogleOAuthConfigured = () =>
   Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET);
 export const isGithubOAuthConfigured = () =>
   Boolean(process.env.GITHUB_CLIENT_ID && process.env.GITHUB_CLIENT_SECRET);
+
+// Inbox that receives public "book a demo" requests. Null = not configured (the route then
+// answers with an honest "not configured" error instead of pretending the request was sent).
+export function demoRequestRecipient(): string | null {
+  const parsed = z.string().trim().email().safeParse(process.env.DEMO_REQUEST_TO);
+  return parsed.success ? parsed.data : null;
+}

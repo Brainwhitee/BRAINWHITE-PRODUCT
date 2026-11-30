@@ -28,6 +28,7 @@ Agents: read this before every task and update it when you change anything below
 | GitHub OAuth id/secret | optional | GitHub OAuth app | dev form disabled in prod |
 | Google OAuth id/secret | optional | Google Cloud Console | Google button shows "not configured" |
 | Email provider key (RESEND_API_KEY) | yes | Resend/SMTP | "email not configured" state |
+| DEMO_REQUEST_TO | yes (for /book-demo) | any mailbox you own, e.g. your founders' shared inbox | /book-demo returns 503 "not configured"; no email is sent |
 
 ## C. Release checklist (per deploy)
 1. CI green on the PR; CodeRabbit comments resolved.

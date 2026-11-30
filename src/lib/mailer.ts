@@ -14,7 +14,7 @@ const getFromEmail = () => process.env.FROM_EMAIL || "BrainWhite <onboarding@bra
 
 export const isEmailConfigured = () => Boolean(process.env.RESEND_API_KEY);
 
-const escapeHtml = (s: string) =>
+export const escapeHtml = (s: string) =>
   s
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
