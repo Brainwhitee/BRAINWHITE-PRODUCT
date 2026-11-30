@@ -1,10 +1,11 @@
-import { NextRequest, NextResponse } from "next/server";
+﻿import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { createSession, getUser, homeFor } from "@/lib/auth";
 import { audit } from "@/lib/audit";
 import { resolveOAuthUser } from "@/lib/domain/auth";
 import { decrypt, encrypt } from "@/lib/crypto";
 import { appUrl } from "@/lib/config";
+import { linkVerifiedGithub } from "@/lib/domain/github-link";
 
 interface StatePayload {
   nonce?: string;
@@ -86,7 +87,7 @@ export async function GET(req: NextRequest) {
       `${base}/api/auth/github/callback`;
 
     // 2. Exchange authorization code for access token
-    let tokenRes = await fetch("https://github.com/login/oauth/access_token", {
+    const tokenRes = await fetch("https://github.com/login/oauth/access_token", {
       method: "POST",
       headers: {
         Accept: "application/json",
@@ -163,41 +164,21 @@ export async function GET(req: NextRequest) {
         return fail("unauthorized");
       }
 
-      // Update user with GitHub identity and encrypted token
-      await db.user.update({
-        where: { id: me.id },
-        data: {
-          githubUserId: String(gh.id),
-          githubUsername: gh.login,
-          githubTokenEnc: encrypt(accessToken),
-        },
-      });
-
-      // Keep OAuthAccount in sync for future 1-click login
       const linkEmail =
         (typeof gh.email === "string" && gh.email ? gh.email.toLowerCase() : null) ||
         (me.email && me.email.includes("@") ? me.email.toLowerCase() : null) ||
         `${gh.login.toLowerCase()}@users.noreply.github.com`;
 
-      await db.oAuthAccount.upsert({
-        where: {
-          provider_providerUserId: {
-            provider: "GITHUB",
-            providerUserId: String(gh.id),
-          },
-        },
-        update: {
-          userId: me.id,
-          email: linkEmail,
-        },
-        create: {
-          provider: "GITHUB",
-          providerUserId: String(gh.id),
-          userId: me.id,
-          email: linkEmail,
-        },
+      const linked = await linkVerifiedGithub(me.id, {
+        id: String(gh.id),
+        login: String(gh.login),
+        email: linkEmail,
+        tokenEnc: encrypt(accessToken),
       });
-
+      if (!linked.ok) {
+        await audit(me.orgId, me.id, "github.link_denied", `${linked.reason}:${gh.login}`);
+        return fail(linked.reason === "identity_taken" ? "github_identity_taken" : "github_already_connected");
+      }
       await audit(me.orgId, me.id, "github.linked", gh.login);
       const res = NextResponse.redirect(new URL("/learn", req.url));
       res.cookies.delete("gh_state");

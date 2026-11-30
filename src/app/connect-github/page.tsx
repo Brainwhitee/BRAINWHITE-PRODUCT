@@ -1,7 +1,5 @@
-import { redirect } from "next/navigation";
+﻿import { redirect } from "next/navigation";
 import { requireUser } from "@/lib/auth";
-import { linkGithubManual } from "../actions";
-import { ActionForm, inputCls } from "@/components/ActionForm";
 import { CheckCircle2, ShieldAlert } from "lucide-react";
 import { ExperienceFooter } from "@/components/experience/footer";
 
@@ -14,14 +12,12 @@ function GitHubIcon({ className }: { className?: string }) {
 }
 
 const errorMessages: Record<string, string> = {
-  github_state_invalid:
-    "Your browser or in-app webview dropped the security cookie during redirect. Try again or enter your GitHub handle below.",
-  github_token_failed:
-    "GitHub authorization code exchange failed. You can connect seamlessly using your username below.",
-  unauthorized:
-    "Session was interrupted during redirect. Please enter your GitHub handle below to complete setup.",
-  github_not_configured:
-    "OAuth is not configured on this environment. Please enter your GitHub handle below.",
+  github_state_invalid: "Your browser dropped the security cookie during the redirect. Please try again.",
+  github_token_failed: "GitHub authorization failed. Please try again.",
+  unauthorized: "Your session was interrupted during the redirect. Please sign in and try again.",
+  github_not_configured: "GitHub sign-in is not configured on this environment. Ask your administrator to set it up.",
+  github_identity_taken: "That GitHub account is already connected to another user.",
+  github_already_connected: "Your account is already connected to a different GitHub account.",
 };
 
 export default async function ConnectGithub({
@@ -65,57 +61,24 @@ export default async function ConnectGithub({
 
         {/* Main Action Card */}
         <div className="w-full bg-white rounded-3xl border border-neutral-200 p-6 sm:p-8 shadow-[0_10px_35px_rgba(0,0,0,0.05)] space-y-6">
-          {/* 1. Primary One-Click OAuth */}
-          {oauth && (
+          {oauth ? (
             <div className="space-y-3">
               <a
                 href="/api/auth/github/start?mode=link"
                 className="w-full py-3.5 px-4 rounded-xl bg-neutral-950 hover:bg-neutral-800 text-white text-xs font-bold uppercase tracking-wider transition-all flex items-center justify-center gap-2.5 shadow-sm"
               >
                 <GitHubIcon className="w-4 h-4" />
-                <span>Authorize with GitHub (1-Click)</span>
+                <span>Authorize with GitHub</span>
               </a>
-              <p className="text-[11px] text-neutral-500 text-center font-sans">
+              <p className="text-xs text-neutral-500 text-center font-sans">
                 Identity-only permission (<code className="text-neutral-700">read:user</code>). No personal repository access.
               </p>
             </div>
-          )}
-
-          {oauth && (
-            <div className="relative flex items-center justify-center">
-              <div className="absolute inset-0 flex items-center">
-                <div className="w-full border-t border-neutral-200" />
-              </div>
-              <span className="relative bg-white px-3 text-[10px] font-mono uppercase tracking-widest text-neutral-400">
-                Or Link via Username
-              </span>
-            </div>
-          )}
-
-          {/* 2. Resilient Manual Username Input (Always Available) */}
-          <div className="space-y-3">
-            <div className="space-y-1">
-              <label
-                htmlFor="username"
-                className="text-xs font-mono font-medium uppercase tracking-wider text-neutral-700 block"
-              >
-                GitHub Username
-              </label>
-              <ActionForm action={linkGithubManual} submit="Link Username & Start">
-                <input
-                  id="username"
-                  name="username"
-                  placeholder="e.g. octocat or @octocat"
-                  className={inputCls + " text-sm"}
-                  required
-                />
-              </ActionForm>
-            </div>
-            <p className="text-[11px] text-neutral-500 font-sans leading-relaxed">
-              We check your handle against GitHub to ensure milestone PRs and commits are credited to you.
+          ) : (
+            <p className="text-sm text-neutral-600 text-center font-sans">
+              GitHub sign-in is not configured on this environment. Ask your administrator to set it up.
             </p>
-          </div>
-
+          )}
           {/* Privacy Checklist */}
           <div className="pt-4 border-t border-neutral-100 space-y-2 text-xs text-neutral-600 font-sans">
             <div className="flex items-center gap-2">
