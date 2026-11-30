@@ -409,7 +409,7 @@ describe("Auth domain", () => {
         const result = await resolveOAuthUser(tx, p, "signup");
         expect(result.ok).toBe(false);
         if (!result.ok) {
-          expect(result.error).toBe("An account with this email already exists. Please log in instead.");
+          expect(result.error).toBe("An account already exists for this profile. Please log in instead.");
         }
         expect(await tx.oAuthAccount.findMany({ where: { providerUserId: ghId } })).toHaveLength(0);
         expect(await tx.user.findUnique({ where: { email: p.email!.toLowerCase() } })).toBeNull();

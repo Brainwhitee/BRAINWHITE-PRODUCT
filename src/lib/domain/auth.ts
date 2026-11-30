@@ -326,7 +326,7 @@ export async function resolveOAuthUser(
         return { ok: false, error: "This account has been deactivated" };
 
       if (mode === "signup") {
-        return { ok: false, error: "An account with this email already exists. Please log in instead." };
+        return { ok: false, error: "An account already exists for this profile. Please log in instead." };
       }
 
       const accountEmail = (profile.email || byGithub.email).toLowerCase();
