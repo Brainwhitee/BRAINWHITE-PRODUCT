@@ -1,11 +1,25 @@
 import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
 import { getUser } from "@/lib/auth";
 import { can } from "@/lib/rbac";
 import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
-import { getAppJwt } from "@/lib/domain/github-app";
+import { getAppJwt, verifyInstallationOwnership } from "@/lib/domain/github-app";
 
-// GitHub App setup URL callback (triggered after company owner installs the GitHub App)
+const querySchema = z.object({
+  installation_id: z.string().regex(/^\d{1,20}$/),
+  code: z.string().min(1).max(200),
+});
+
+function toProjects(req: NextRequest, key: string, value: string) {
+  const url = new URL("/projects", req.url);
+  url.searchParams.set(key, value);
+  return NextResponse.redirect(url);
+}
+
+// GitHub App setup URL callback (triggered after an owner installs the GitHub App).
+// The app must have "Request user authorization (OAuth) during installation" enabled so GitHub
+// sends a one-time `code`; we only bind the installation if that GitHub user can access it.
 export async function GET(req: NextRequest) {
   const user = await getUser();
   if (!user || !can(user.role, "codebase:manage")) {
@@ -15,17 +29,28 @@ export async function GET(req: NextRequest) {
   }
 
   const { searchParams } = new URL(req.url);
-  const installationId = searchParams.get("installation_id");
-  const setupAction = searchParams.get("setup_action");
-
-  if (!installationId) {
-    const errorUrl = new URL("/projects", req.url);
-    errorUrl.searchParams.set("error", "missing_installation_id");
-    return NextResponse.redirect(errorUrl);
-  }
+  const parsed = querySchema.safeParse({
+    installation_id: searchParams.get("installation_id") ?? undefined,
+    code: searchParams.get("code") ?? undefined,
+  });
+  if (!parsed.success) return toProjects(req, "error", "missing_installation_id");
+  const installationId = parsed.data.installation_id;
 
   try {
-    // Optionally fetch GitHub organization / account name using App JWT
+    const ownership = await verifyInstallationOwnership(parsed.data.code, installationId);
+    if (ownership === "unavailable") return toProjects(req, "error", "app_installation_unverifiable");
+    if (ownership === "denied") {
+      await audit(user.orgId, user.id, "org.github_app_install_rejected", installationId);
+      return toProjects(req, "error", "installation_not_authorized");
+    }
+
+    const claimedElsewhere = await db.organisation.findFirst({
+      where: { githubInstallationId: installationId, id: { not: user.orgId } },
+      select: { id: true },
+    });
+    if (claimedElsewhere) return toProjects(req, "error", "installation_not_authorized");
+
+    // Optionally fetch the GitHub account name using the App JWT
     let githubOrgName: string | null = null;
     const jwt = await getAppJwt();
     if (jwt) {
@@ -42,28 +67,19 @@ export async function GET(req: NextRequest) {
           githubOrgName = ghData.account?.login ?? null;
         }
       } catch (e) {
-        console.warn("[github-app] Could not fetch installation account details:", e);
+        console.warn("[github-app] Could not fetch installation account details:", e instanceof Error ? e.name : "unknown");
       }
     }
 
-    // Save installationId to the current user's organisation
     await db.organisation.update({
       where: { id: user.orgId },
-      data: {
-        githubInstallationId: String(installationId),
-        ...(githubOrgName ? { githubOrgName } : {}),
-      },
+      data: { githubInstallationId: installationId, ...(githubOrgName ? { githubOrgName } : {}) },
     });
+    await audit(user.orgId, user.id, "org.github_app_installed", installationId);
 
-    await audit(user.orgId, user.id, "org.github_app_installed", String(installationId));
-
-    const successUrl = new URL("/projects", req.url);
-    successUrl.searchParams.set("installed", "true");
-    return NextResponse.redirect(successUrl);
+    return toProjects(req, "installed", "true");
   } catch (err: unknown) {
-    console.error("[github-app] Setup callback error:", err);
-    const errorUrl = new URL("/projects", req.url);
-    errorUrl.searchParams.set("error", "app_installation_failed");
-    return NextResponse.redirect(errorUrl);
+    console.error("[github-app] Setup callback error:", err instanceof Error ? err.name : "unknown");
+    return toProjects(req, "error", "app_installation_failed");
   }
 }
