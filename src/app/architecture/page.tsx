@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+﻿import type { Metadata } from "next";
 import Link from "next/link";
 import { ArrowRight, Check } from "lucide-react";
 import { ExperienceFooter } from "@/components/experience/footer";
@@ -134,7 +134,7 @@ export default function ArchitecturePage() {
               Engineered for Enterprise Scale
             </h2>
             <p className="text-sm sm:text-base text-neutral-600 leading-relaxed mb-6 font-sans">
-              Built on PostgreSQL with connection pooling. Repository analysis runs in the request or cron path with per-call timeouts on AI providers.
+              Built on PostgreSQL. Repository analysis runs in server actions and the GitHub webhook handler, with per-call timeouts on AI providers.
             </p>
             <div className="flex items-center gap-2 font-mono text-xs text-neutral-800">
               <Check className="w-4 h-4 text-neutral-900" />

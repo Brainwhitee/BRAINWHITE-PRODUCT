@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+﻿import type { Metadata } from "next";
 import Link from "next/link";
 import { ArrowRight, CheckCircle } from "lucide-react";
 import { ExperienceFooter } from "@/components/experience/footer";
@@ -25,7 +25,7 @@ const steps = [
     bullets: [
       "OAuth 2.0 or GitHub App connection",
       "Per-repository branch tracking (main, master, staging)",
-      "Instant organization workspace provisioning",
+      "Organization workspace created at signup",
     ],
   },
   {
@@ -61,7 +61,7 @@ const steps = [
   {
     num: "05",
     title: "7-Pillar Telemetry & Executive Reports",
-    desc: "Engineering managers receive real-time telemetry on candidate progress, code hygiene, and readiness scores, complete with automated weekly digests and slide decks.",
+    desc: "Engineering managers receive reports on candidate progress, code hygiene, and readiness scores, complete with automated weekly digests and slide decks.",
     bullets: [
       "Quantitative 7-pillar developer evaluation",
       "AI-generated weekly executive report summaries",
