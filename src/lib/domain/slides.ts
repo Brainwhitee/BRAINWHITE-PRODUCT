@@ -18,6 +18,14 @@ export type Slide = {
   order: number;
 };
 
+type ParsedSlide = Partial<Slide>;
+
+type ParsedDeck = {
+  title?: string;
+  description?: string;
+  slides: ParsedSlide[];
+};
+
 export type SlideDeck = {
   id: string;
   title: string;
@@ -198,7 +206,7 @@ export async function generateSlides(input: GenerateSlidesInput): Promise<SlideD
     });
 
     if (result.text) {
-      let parsed: any;
+      let parsed: ParsedDeck | undefined;
       try {
         parsed = JSON.parse(result.text);
       } catch {
@@ -212,7 +220,7 @@ export async function generateSlides(input: GenerateSlidesInput): Promise<SlideD
           id: `deck_${now}`,
           title: parsed.title || input.topic,
           description: parsed.description || `A presentation about ${input.topic}`,
-          slides: parsed.slides.map((s: any, i: number) => ({
+          slides: parsed.slides.map((s, i) => ({
             id: `slide_${now}_${i}`,
             type: s.type || "content",
             title: s.title || `Slide ${i + 1}`,
@@ -240,7 +248,7 @@ export async function generateSlides(input: GenerateSlidesInput): Promise<SlideD
   }
 
   // Persist to database
-  await (db as any).slideDeck.create({
+  await db.slideDeck.create({
     data: {
       id: deck.id,
       title: deck.title,
@@ -255,11 +263,11 @@ export async function generateSlides(input: GenerateSlidesInput): Promise<SlideD
 }
 
 export async function getSlideDecks(orgId: string): Promise<SlideDeck[]> {
-  const decks = await (db as any).slideDeck.findMany({
+  const decks = await db.slideDeck.findMany({
     where: { orgId },
     orderBy: { updatedAt: "desc" },
   });
-  return decks.map((d: any) => ({
+  return decks.map((d) => ({
     id: d.id,
     title: d.title,
     description: d.description,
@@ -272,9 +280,9 @@ export async function getSlideDecks(orgId: string): Promise<SlideDeck[]> {
 }
 
 export async function getSlideDeck(id: string, orgId?: string): Promise<SlideDeck | null> {
-  const where: any = { id };
+  const where: { id: string; orgId?: string } = { id };
   if (orgId) where.orgId = orgId;
-  const d = await (db as any).slideDeck.findFirst({ where });
+  const d = await db.slideDeck.findFirst({ where });
   if (!d) return null;
   return {
     id: d.id,
@@ -289,15 +297,15 @@ export async function getSlideDeck(id: string, orgId?: string): Promise<SlideDec
 }
 
 export async function updateSlideDeck(id: string, orgId: string, updates: Partial<SlideDeck>): Promise<void> {
-  const data: any = {};
+  const data: { title?: string; description?: string; slides?: string; updatedAt?: Date } = {};
   if (updates.title) data.title = updates.title;
   if (updates.description) data.description = updates.description;
   if (updates.slides) data.slides = JSON.stringify(updates.slides);
   data.updatedAt = new Date();
 
-  await (db as any).slideDeck.updateMany({ where: { id, orgId }, data });
+  await db.slideDeck.updateMany({ where: { id, orgId }, data });
 }
 
 export async function deleteSlideDeck(id: string, orgId: string): Promise<void> {
-  await (db as any).slideDeck.deleteMany({ where: { id, orgId } });
+  await db.slideDeck.deleteMany({ where: { id, orgId } });
 }

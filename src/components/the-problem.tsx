@@ -35,8 +35,8 @@ const problemContent = [
             <span className="ml-2 text-white/30 text-[10px]">architecture.md</span>
           </div>
           <div className="p-4 space-y-2">
-            <p className="text-white/40">// Last updated: 2022</p>
-            <p><span className="text-purple-400">import</span> {"{ core }"} <span className="text-purple-400">from</span> <span className="text-green-400">'@legacy/v1'</span></p>
+            <p className="text-white/40">{"// Last updated: 2022"}</p>
+            <p><span className="text-purple-400">import</span> {"{ core }"} <span className="text-purple-400">from</span> <span className="text-green-400">&apos;@legacy/v1&apos;</span></p>
             <p className="text-red-400 mt-2">Error: Module not found.</p>
             <p className="text-white/60">The architecture has moved to v2, but these docs were never updated...</p>
           </div>
@@ -85,7 +85,7 @@ const problemContent = [
             </div>
             <div className="flex gap-2">
               <div className="w-5 h-5 rounded bg-amber-500/20 text-amber-400 flex items-center justify-center shrink-0">S</div>
-              <p className="text-white/80"><span className="text-amber-400 font-semibold">Senior Eng</span><br/>Ah, let me hop on a call. It's split across 3 repos...</p>
+              <p className="text-white/80"><span className="text-amber-400 font-semibold">Senior Eng</span><br/>Ah, let me hop on a call. It&apos;s split across 3 repos...</p>
             </div>
           </div>
         </div>
@@ -138,7 +138,7 @@ export function TheProblem() {
       <div className="max-w-7xl mx-auto px-4 sm:px-6 md:px-10 mb-16 md:mb-24 relative z-10">
         <div className="max-w-3xl">
           <h2 className="text-4xl sm:text-5xl md:text-6xl font-bold tracking-tighter bg-clip-text text-transparent bg-gradient-to-b from-white to-white/40 mb-6" style={{ lineHeight: 1.15 }}>
-            Onboarding shouldn't run on your best engineer's patience
+            Onboarding shouldn&apos;t run on your best engineer&apos;s patience
           </h2>
           <p className="text-lg md:text-xl text-zinc-400 font-light leading-relaxed">
             Every developer who joins your team — or moves onto a new project — has to learn two things at once: how the company works, and how this specific codebase works.

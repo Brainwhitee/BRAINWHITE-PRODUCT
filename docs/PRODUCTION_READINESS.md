@@ -20,12 +20,13 @@ Agents: read this before every task and update it when you change anything below
 | Var | Required in prod | Where to get it | If missing |
 |---|---|---|---|
 | DATABASE_URL | yes | Neon/Supabase/Vercel Postgres | app refuses to start |
-| ENCRYPTION_KEY | yes | `openssl rand -hex 32` | app refuses to start |
+| ENCRYPTION_KEY | yes | `openssl rand -hex 32` (exactly 64 hex chars) | app refuses to start (checked in src/instrumentation-node.ts); no fallback key exists. Rotating it makes stored GitHub PATs unreadable, so orgs must re-save them |
 | APP_URL | yes | your production URL | email links break |
 | GITHUB_WEBHOOK_SECRET | yes | you choose, set in GitHub webhook | webhook rejected |
 | AUTO_SYNC_ON_PUSH | no | set to `true` to enable | off: pushes do not trigger a sync (default, safe on deploy) |
 | GEMINI_API_KEY / GROQ_API_KEY | optional | aistudio.google.com / console.groq.com | "AI not configured" state |
 | GitHub OAuth id/secret | optional | GitHub OAuth app | dev form disabled in prod |
+| GITHUB_APP_CLIENT_ID / GITHUB_APP_CLIENT_SECRET | yes, to connect a GitHub App installation | GitHub App settings > General (enable user authorization during installation) | installs rejected as unverifiable |
 | Google OAuth id/secret | optional | Google Cloud Console | Google button shows "not configured" |
 | Email provider key (RESEND_API_KEY) | yes | Resend/SMTP | "email not configured" state |
 

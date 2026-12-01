@@ -3,9 +3,20 @@ import { beforeAll, afterAll, beforeEach, afterEach } from "vitest";
 import { PrismaClient } from "@prisma/client";
 import type { Prisma } from "@prisma/client";
 
-// Use TEST_DATABASE_URL if set, otherwise use DATABASE_URL (live DB with rollback)
-const testDbUrl = process.env.TEST_DATABASE_URL ?? process.env.DATABASE_URL;
-if (!testDbUrl) throw new Error("TEST_DATABASE_URL or DATABASE_URL must be set for tests");
+// Tests run only against TEST_DATABASE_URL, never DATABASE_URL. Remote hosts are refused unless the
+// run is CI (which uses its own throwaway Postgres service) or explicitly opted in.
+const testDbUrl = process.env.TEST_DATABASE_URL;
+if (!testDbUrl) {
+  throw new Error(
+    "TEST_DATABASE_URL must be set for tests (e.g. a local Docker Postgres). Tests never fall back to DATABASE_URL.",
+  );
+}
+const testDbHost = new URL(testDbUrl).hostname;
+const isLocalHost = ["localhost", "127.0.0.1", "::1"].includes(testDbHost);
+if (!isLocalHost && process.env.CI !== "true" && process.env.ALLOW_REMOTE_TEST_DB !== "true") {
+  throw new Error(`Refusing to run tests against non-local database host "${testDbHost}".`);
+}
+process.env.DATABASE_URL = testDbUrl;
 
 export const testDb = new PrismaClient({ datasources: { db: { url: testDbUrl } } });
 
@@ -50,11 +61,11 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
-  await testDb.oAuthAccount.deleteMany({ where: { id: { in: createdIds.oauthAccounts } } });
-  await testDb.authToken.deleteMany({ where: { id: { in: createdIds.authTokens } } });
-  await testDb.loginAttempt.deleteMany({ where: { id: { in: createdIds.loginAttempts } } });
-  await testDb.user.deleteMany({ where: { id: { in: createdIds.users } } });
-  await testDb.organisation.deleteMany({ where: { id: { in: createdIds.orgs } } });
+  if (createdIds.oauthAccounts.length) await testDb.oAuthAccount.deleteMany({ where: { id: { in: createdIds.oauthAccounts } } });
+  if (createdIds.authTokens.length) await testDb.authToken.deleteMany({ where: { id: { in: createdIds.authTokens } } });
+  if (createdIds.loginAttempts.length) await testDb.loginAttempt.deleteMany({ where: { id: { in: createdIds.loginAttempts } } });
+  if (createdIds.users.length) await testDb.user.deleteMany({ where: { id: { in: createdIds.users } } });
+  if (createdIds.orgs.length) await testDb.organisation.deleteMany({ where: { id: { in: createdIds.orgs } } });
 });
 
 afterAll(async () => {

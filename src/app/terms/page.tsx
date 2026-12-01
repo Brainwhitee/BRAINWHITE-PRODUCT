@@ -21,7 +21,7 @@ export default function TermsPage() {
           <section>
             <h2>1. Acceptance of Terms</h2>
             <p>
-              By creating an account or using Brainwhite ("the Service"), you agree to these Terms of Service ("Terms").
+              By creating an account or using Brainwhite (&quot;the Service&quot;), you agree to these Terms of Service (&quot;Terms&quot;).
               If you do not agree, you may not use the Service.
             </p>
           </section>
@@ -40,7 +40,7 @@ export default function TermsPage() {
             <p>You agree not to:</p>
             <ul className="list-disc pl-6 space-y-2">
               <li>Violate any applicable law or regulation.</li>
-              <li>Attempt to gain unauthorized access to the Service or other users' accounts.</li>
+              <li>Attempt to gain unauthorized access to the Service or other users&apos; accounts.</li>
               <li>Interfere with the security or performance of the Service.</li>
               <li>Use the Service to store or transmit malicious code.</li>
             </ul>
@@ -79,7 +79,7 @@ export default function TermsPage() {
           <section>
             <h2>8. Disclaimer of Warranties</h2>
             <p>
-              The Service is provided "as is" and "as available" without warranties of any kind, either express or implied,
+              The Service is provided &quot;as is&quot; and &quot;as available&quot; without warranties of any kind, either express or implied,
               including but not limited to implied warranties of merchantability, fitness for a particular purpose,
               and non-infringement.
             </p>

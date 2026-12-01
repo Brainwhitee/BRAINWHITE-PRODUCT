@@ -43,7 +43,7 @@ async function main() {
   await processGithubEvent(org.id, "check_run", { repository: { full_name: full }, check_run: { conclusion: "failure", pull_requests: [{ number: 7 }] } });
   await processGithubEvent(org.id, "check_run", { repository: { full_name: full }, check_run: { conclusion: "success", pull_requests: [{ number: 7 }] } });
   await processGithubEvent(org.id, "pull_request_review", { repository: { full_name: full }, pull_request: { number: 7 }, review: { state: "changes_requested", user: { login: "reviewer" } } });
-  let p = await db.pullRequest.findFirstOrThrow({ where: { number: 7 } });
+  const p = await db.pullRequest.findFirstOrThrow({ where: { number: 7 } });
   assert(p.conflictCount === 1 && p.conflictSince === null, "conflict counted once and resolution recorded");
   assert(p.reviewRounds === 1 && p.ciFirstTryPass === false && p.ciStatus === "success", "review round + CI first-try failure tracked");
   assert(p.qualityScore != null && p.qualityScore > 0 && p.qualityScore < 100, `PR scored (${p.qualityScore}/100)`);

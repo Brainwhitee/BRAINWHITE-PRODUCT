@@ -26,7 +26,7 @@ export interface DataTableProps<T> {
   className?: string;
 }
 
-export function DataTable<T extends Record<string, any>>({
+export function DataTable<T extends Record<string, unknown>>({
   data,
   columns,
   searchKey,
@@ -165,7 +165,7 @@ export function DataTable<T extends Record<string, any>>({
             ) : (
               paginatedData.map((row, rowIdx) => (
                 <tr
-                  key={row.id || rowIdx}
+                  key={(row.id as React.Key | undefined) || rowIdx}
                   className="hover:bg-[var(--surface-hover)] transition-colors group"
                 >
                   {columns.map((col) => (
@@ -173,7 +173,7 @@ export function DataTable<T extends Record<string, any>>({
                       key={col.key}
                       className={cn("px-4 py-3 text-[var(--foreground)]", col.className)}
                     >
-                      {col.render ? col.render(row) : row[col.key] ?? "—"}
+                      {col.render ? col.render(row) : (row[col.key] as React.ReactNode) ?? "—"}
                     </td>
                   ))}
                 </tr>

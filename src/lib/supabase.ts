@@ -40,5 +40,5 @@ export async function createServerSupabaseClient() {
 export type SupabaseUser = {
   id: string;
   email: string | null;
-  user_metadata: Record<string, any>;
+  user_metadata: Record<string, unknown>;
 };

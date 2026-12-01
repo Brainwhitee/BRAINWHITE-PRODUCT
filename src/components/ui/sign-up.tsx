@@ -7,7 +7,7 @@ import { cva, type VariantProps } from "class-variance-authority";
 // Importing icons from lucide-react
 import { ArrowRight, Mail, Gem, Lock, Eye, EyeOff, ArrowLeft, X, AlertCircle, PartyPopper, Loader } from "lucide-react";
 // Importing animation components from framer-motion
-import { AnimatePresence, motion, useInView, Variants, Transition } from "framer-motion";
+import { AnimatePresence, motion, useInView, type UseInViewOptions, Variants, Transition } from "framer-motion";
 
 // --- CONFETTI LOGIC ---
 import type { ReactNode } from "react"
@@ -80,7 +80,7 @@ export function TextLoop({ children, className, interval = 2, transition = { dur
 interface BlurFadeProps { children: React.ReactNode; className?: string; variant?: { hidden: { y: number }; visible: { y: number } }; duration?: number; delay?: number; yOffset?: number; inView?: boolean; inViewMargin?: string; blur?: string; }
 function BlurFade({ children, className, variant, duration = 0.4, delay = 0, yOffset = 6, inView = true, inViewMargin = "-50px", blur = "6px" }: BlurFadeProps) {
   const ref = useRef(null);
-  const inViewResult = useInView(ref, { once: true, margin: inViewMargin as any });
+  const inViewResult = useInView(ref, { once: true, margin: inViewMargin as UseInViewOptions["margin"] });
   const isInView = !inView || inViewResult;
   const defaultVariants: Variants = {
     hidden: { y: yOffset, opacity: 0, filter: `blur(${blur})` },
@@ -244,8 +244,8 @@ export const AuthComponent = ({ logo = <DefaultLogo />, brandName = "EaseMize" }
                 window.location.href = "/developer/home";
             }, 1200);
         }, totalDuration);
-    } catch (err: any) {
-        setModalErrorMessage(err.message || "Failed to sign in. Please try again.");
+    } catch (err: unknown) {
+        setModalErrorMessage((err instanceof Error ? err.message : "") || "Failed to sign in. Please try again.");
         setModalStatus('error');
     }
   };
