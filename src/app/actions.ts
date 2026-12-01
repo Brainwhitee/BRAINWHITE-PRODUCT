@@ -15,6 +15,7 @@ import { notify, sendEmail } from "@/lib/mailer";
 import { rateLimitDb } from "@/lib/rate-limit";
 import { syncRepository } from "@/lib/analyser/pipeline";
 import { createAssignment } from "@/lib/domain/assign";
+import { disconnectRepository } from "@/lib/domain/repo-disconnect";
 import {
   issueEmailVerification,
   signupTx,
@@ -303,8 +304,10 @@ export async function syncNow(fd: FormData) {
 
 export async function disconnectRepo(fd: FormData) {
   const me = await requirePermission("codebase:manage");
-  await db.repository.deleteMany({ where: { id: String(fd.get("id")), orgId: me.orgId } });
-  await audit(me.orgId, me.id, "repo.disconnected", String(fd.get("id")));
+  const id = String(fd.get("id"));
+  const r = await disconnectRepository(db, me, id);
+  if (!r.ok) redirect(`/projects/repos/${encodeURIComponent(id)}?error=${r.error === "has_missions" ? "has_missions" : "disconnect_failed"}`);
+  await audit(me.orgId, me.id, "repo.disconnected", id);
   redirect("/projects");
 }
 
