@@ -36,12 +36,12 @@ const securityPillars = [
   {
     iconName: "key",
     title: "Strict Role-Based Access Control",
-    desc: "Owner, Manager, Mentor and Candidate roles are checked on the server, and every query is scoped to your organization.",
+    desc: "Owner, Manager, Mentor and Candidate roles are checked on the server, and data access is scoped to your organization.",
   },
   {
     iconName: "server",
     title: "Organization Scoping",
-    desc: "Every record belongs to an organization and every database query filters by it, so one organization cannot read another's data.",
+    desc: "Every record belongs to an organization and data access is scoped to your organization, so one organization cannot read another's data.",
   },
   {
     iconName: "filecheck",
@@ -93,7 +93,7 @@ export default function SecurityPage() {
               href="/signup"
               className="inline-flex items-center justify-center gap-3 w-full sm:w-auto bg-neutral-950 hover:bg-neutral-800 text-white font-bold text-xs uppercase tracking-wider px-8 py-4 rounded-full transition-all shadow-sm"
             >
-              <span>Start Free Trial</span>
+              <span>Get started</span>
               <ArrowRight className="w-4 h-4" />
             </Link>
             <Link

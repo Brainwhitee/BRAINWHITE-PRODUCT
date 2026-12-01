@@ -21,9 +21,9 @@ const steps = [
   {
     num: "01",
     title: "Connect Your Organization & Repositories",
-    desc: "Connect your GitHub organization with read-only access. Choose repositories to index, set your team's working days, and configure custom branch triggers.",
+    desc: "Connect your GitHub organization; BrainWhite reads repository contents. Choose repositories to index, set your team's working days, and configure custom branch triggers.",
     bullets: [
-      "OAuth 2.0 or GitHub App read-only permissions",
+      "OAuth 2.0 or GitHub App connection",
       "Per-repository branch tracking (main, master, staging)",
       "Instant organization workspace provisioning",
     ],
@@ -201,7 +201,7 @@ export default function HowItWorksPage() {
             href="/signup"
             className="inline-flex items-center justify-center gap-3 w-full sm:w-auto bg-neutral-950 hover:bg-neutral-800 text-white font-bold text-xs uppercase tracking-wider px-8 py-4 rounded-full transition-transform shadow-sm"
           >
-            <span>Start Free Trial</span>
+            <span>Get started</span>
             <ArrowRight className="w-4 h-4" />
           </Link>
           <Link

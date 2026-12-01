@@ -293,7 +293,7 @@ const DEFAULT_COLUMNS: FooterColumn[] = [
   {
     title: "Enterprise",
     links: [
-      { label: "Security Whitepaper", href: "/security" },
+      { label: "Security", href: "/security" },
       { label: "GitHub App Connect", href: "/projects" },
       { label: "Book Demo", href: "/book-demo" },
       { label: "Manager HQ", href: "/dashboard" },
@@ -321,7 +321,7 @@ const DEFAULT_COLUMNS: FooterColumn[] = [
 
 const DEFAULT_ACTIONS: FooterAction[] = [
   { label: "Book Architecture Demo", href: "/book-demo", icon: "sparkle", variant: "outline" },
-  { label: "Start Free Trial", href: "/signup", icon: "bolt", variant: "solid" },
+  { label: "Get started", href: "/signup", icon: "bolt", variant: "solid" },
 ]
 
 const DEFAULT_DOODLES: DoodleKind[] = ["sparkle", "star", "bolt", "plane", "sparkle", "star", "bolt", "heart"]

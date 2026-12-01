@@ -11,7 +11,7 @@ export const metadata: Metadata = {
   description: "Deterministic graph processing, import and symbol maps, and a multi-provider AI gateway with failover.",
   openGraph: {
     title: "BrainWhite Engine Architecture — Deterministic Graph Processing",
-    description: "Deep dive into AST parsing, bi-directional dependency graphs, and our enterprise inference pipeline.",
+    description: "Deep dive into AST parsing, bi-directional dependency graphs, and our AI gateway.",
     url: "https://brainwhite.com/architecture",
     siteName: "BrainWhite",
     type: "website",
@@ -214,7 +214,7 @@ export default function ArchitecturePage() {
             href="/signup"
             className="inline-flex items-center justify-center gap-3 w-full sm:w-auto bg-neutral-950 hover:bg-neutral-800 text-white font-bold text-xs uppercase tracking-wider px-8 py-4 rounded-full transition-transform shadow-sm"
           >
-            <span>Start Free Trial</span>
+            <span>Get started</span>
             <ArrowRight className="w-4 h-4" />
           </Link>
           <Link

@@ -8,7 +8,7 @@ import { cn } from "@/lib/utils";
 const features = [
   {
     title: "Connect your private repository",
-    description: "Grant read-only access to your GitHub repositories. BrainWhite parses the code and maps its symbols and dependencies.",
+    description: "Connect your GitHub repositories; BrainWhite reads their contents. BrainWhite parses the code and maps its symbols and dependencies.",
     icon: <Database className="w-6 h-6 text-[#ff4400]" />,
     className: "lg:col-span-1 lg:row-span-2", // Tall
   },

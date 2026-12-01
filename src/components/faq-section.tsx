@@ -16,7 +16,7 @@ const faqs = [
   },
   {
     question: "Is our proprietary code secure?",
-    answer: "The repository checkout is deleted after analysis. Indexed file text is stored in our database with detected secrets redacted, every query is scoped to your organization, and excerpts are sent to AI model providers to generate summaries and answers."
+    answer: "The repository checkout is deleted after analysis. Indexed file text is stored in our database with detected secrets redacted, data access is scoped to your organization, and excerpts are sent to AI model providers to generate summaries and answers."
   },
   {
     question: "What does joining as a design partner involve?",

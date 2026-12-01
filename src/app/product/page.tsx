@@ -57,7 +57,7 @@ const pipelineStages = [
   {
     id: "01",
     title: "Codebase Ingestion",
-    desc: "1-Click multi-tenant GitHub connection. Ephemeral memory containers parse and index raw repository structures into AST trees.",
+    desc: "1-Click multi-tenant GitHub connection. Repositories are parsed into AST trees in a temporary directory that is deleted after analysis. Indexed text is stored in our database.",
     iconName: "branch",
   },
   {
@@ -115,7 +115,7 @@ export default function ProductPage() {
               href="/signup"
               className="inline-flex items-center justify-center gap-3 w-full sm:w-auto bg-neutral-950 hover:bg-neutral-800 text-white font-bold text-xs uppercase tracking-wider px-8 py-4 rounded-full transition-all shadow-sm"
             >
-              <span>Start Free Trial</span>
+              <span>Get started</span>
               <ArrowRight className="w-4 h-4" />
             </Link>
             <Link
