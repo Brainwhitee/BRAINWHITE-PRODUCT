@@ -30,6 +30,18 @@ Agents: read this before every task and update it when you change anything below
 | Google OAuth id/secret | optional | Google Cloud Console | Google button shows "not configured" |
 | Email provider key (RESEND_API_KEY) | yes | Resend/SMTP | "email not configured" state |
 
+### Durable job runner (/api/jobs/run)
+- `GET|POST /api/jobs/run` claims due rows of the `Job` table (src/lib/domain/jobs.ts), runs the handler registered for each
+  type (src/lib/jobs/runner.ts) and records the result. Auth: `Authorization: Bearer <CRON_SECRET>` (same checks as
+  /api/cron/tick: 503 if unset or under 32 chars, 401 otherwise). Add the `CRON_SECRET` row to the table above and to
+  .env.example as in #25; this PR does not touch .env.example to avoid a merge conflict.
+- Invoke from Vercel Cron (Hobby: daily only, Pro: every minute) or any scheduler sending `POST https://<APP_URL>/api/jobs/run`
+  with the bearer header, every 1 to 5 minutes. No schedule is added in this PR.
+- Per invocation: up to 20 jobs and 270 s (`maxDuration` 300 needs Pro; on Hobby lower both in the route); no new job starts in
+  the last 30 s. A job cut off by a timeout or crash is retried after its 5 minute lease expires, with exponential backoff
+  (30 s doubling to 1 h) and 5 attempts by default, then FAILED.
+- Handlers must be idempotent (at-least-once delivery) and short; split long work into small jobs that record progress. The
+  registry is empty today; moving syncRepository onto it is the next PR. Not included: UI to list and retry failed jobs.
 ## C. Release checklist (per deploy)
 1. CI green on the PR; CodeRabbit comments resolved.
 2. Migration reviewed; backup taken; `prisma migrate deploy` run BEFORE new code serves traffic.
