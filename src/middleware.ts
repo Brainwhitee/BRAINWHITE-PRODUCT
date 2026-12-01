@@ -15,6 +15,8 @@ const PUBLIC_EXACT_PATHS = new Set([
   "/signup",
   "/forgot-password",
   "/reset-password",
+  // Authenticated by CRON_SECRET inside the route. Exact match, so /api/jobs/run-x or /api/jobs/run/x stay protected.
+  "/api/jobs/run",
 ]);
 
 // Public path prefixes
