@@ -32,19 +32,17 @@ Agents: read this before every task and update it when you change anything below
 | DEMO_REQUEST_TO | yes (for /book-demo) | any mailbox you own, e.g. your founders' shared inbox | /book-demo returns 503 "not configured"; no email is sent |
 
 ### Durable job runner (/api/jobs/run)
-- `GET|POST /api/jobs/run` claims due rows of the `Job` table (src/lib/domain/jobs.ts), runs the handler registered for
-  each type (src/lib/jobs/runner.ts) and records the result. Auth: `Authorization: Bearer <CRON_SECRET>` (same
-  secret and checks as /api/cron/tick: 503 if unset or under 32 chars, 401 otherwise). Add the `CRON_SECRET` row to the table above and to .env.example as described in the cron PR (#25); this PR does not touch .env.example to avoid a merge conflict.
-- Invoke it from Vercel Cron (add a crons entry with path /api/jobs/run; Hobby allows daily schedules only, Pro allows
-  every minute) or from any external scheduler sending `POST https://<APP_URL>/api/jobs/run` with the bearer header.
-  Poll every 1 to 5 minutes. No schedule is added in this PR.
-- Limits per invocation: up to 20 jobs and 270 s (`maxDuration` 300 needs Pro; on Hobby lower both in the route). No new job starts
-  in the last 30 s of the budget. A job cut off by a timeout or crash is retried after its 5 minute lease expires,
-  with exponential backoff (30 s doubling to 1 h) and 5 attempts by default, then it is marked FAILED.
-- Handlers must be idempotent (delivery is at-least-once) and short. Long work such as repository imports must be split
-  into small jobs that record progress; it must not run only inside one request. The registry is empty today:
-  this PR provides the durable runner. Moving syncRepository onto it is the next PR, so repository imports still run in-process until then.
-- Not included: operator UI/action to list and retry failed jobs per org.
+- `GET|POST /api/jobs/run` claims due rows of the `Job` table (src/lib/domain/jobs.ts), runs the handler registered for each
+  type (src/lib/jobs/runner.ts) and records the result. Auth: `Authorization: Bearer <CRON_SECRET>` (same checks as
+  /api/cron/tick: 503 if unset or under 32 chars, 401 otherwise). Add the `CRON_SECRET` row to the table above and to
+  .env.example as in #25; this PR does not touch .env.example to avoid a merge conflict.
+- Invoke from Vercel Cron (Hobby: daily only, Pro: every minute) or any scheduler sending `POST https://<APP_URL>/api/jobs/run`
+  with the bearer header, every 1 to 5 minutes. No schedule is added in this PR.
+- Per invocation: up to 20 jobs and 270 s (`maxDuration` 300 needs Pro; on Hobby lower both in the route); no new job starts in
+  the last 30 s. A job cut off by a timeout or crash is retried after its 5 minute lease expires, with exponential backoff
+  (30 s doubling to 1 h) and 5 attempts by default, then FAILED.
+- Handlers must be idempotent (at-least-once delivery) and short; split long work into small jobs that record progress. The
+  registry is empty today; moving syncRepository onto it is the next PR. Not included: UI to list and retry failed jobs.
 ## C. Release checklist (per deploy)
 1. CI green on the PR; CodeRabbit comments resolved.
 2. Migration reviewed; backup taken; `prisma migrate deploy` run BEFORE new code serves traffic.
