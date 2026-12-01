@@ -14,5 +14,5 @@ export function verifyCronRequest(req: Request): CronAuthResult {
   const header = req.headers.get("authorization") ?? "";
   const match = /^Bearer (.+)$/.exec(header);
   if (!match) return { ok: false, status: 401 };
-  return timingSafeEqual(sha256(match[1]), sha256(secret)) ? { ok: true } : { ok: false, status: 401 };
+  return timingSafeEqual(sha256(match[1].trim()), sha256(secret)) ? { ok: true } : { ok: false, status: 401 };
 }
