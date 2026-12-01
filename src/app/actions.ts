@@ -15,6 +15,7 @@ import { notify, sendEmail } from "@/lib/mailer";
 import { rateLimitDb } from "@/lib/rate-limit";
 import { syncRepository } from "@/lib/analyser/pipeline";
 import { createAssignment } from "@/lib/domain/assign";
+import { parseGithubRepo } from "@/lib/github-repo";
 import {
   issueEmailVerification,
   signupTx,
@@ -248,7 +249,9 @@ export async function addRepository(_: FormState, fd: FormData): Promise<FormSta
     })
     .safeParse({ ...Object.fromEntries(fd), branch: String(fd.get("branch") || "main") });
   if (!p.success) return { error: "Fill in project name, source and location" };
-  const { projectName, source, location, branch } = p.data;
+  const { projectName, source, branch } = p.data;
+  const location = p.data.location.trim();
+  if (source === "github" && !parseGithubRepo(location)) return { error: "GitHub location must look like owner/name" };
   if (source === "local" && process.env.ALLOW_LOCAL_REPOS !== "true") return { error: "Local folders are disabled on this server" };
 
   let project = await db.project.findFirst({ where: { orgId: me.orgId, name: projectName } });

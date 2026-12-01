@@ -6,6 +6,7 @@ import { pipeline as streamPipeline } from "stream/promises";
 import * as tar from "tar";
 import { IGNORED_DIRS } from "./filter";
 import { fetchWithRetry, rateLimitHint } from "../github-fetch";
+import { githubRepoPath } from "../github-repo";
 
 export type SourceFile = { path: string; size: number; abs: string };
 export type LoadedSource = { root: string; files: SourceFile[]; sha: string | null; cleanup: () => Promise<void> };
@@ -39,19 +40,20 @@ export async function loadSource(
   }
 
   // GitHub public repo (or private with GitHub App installation token / custom PAT) via tarball download
-  if (!/^[\w.-]+\/[\w.-]+$/.test(location)) throw new Error("GitHub source must look like owner/name");
+  const repoPath = githubRepoPath(location);
+  if (!repoPath) throw new Error("GitHub source must look like owner/name");
   const authToken = token || process.env.GITHUB_TOKEN;
   const headers: Record<string, string> = { "User-Agent": "brainwhite" };
   if (authToken) headers.Authorization = `Bearer ${authToken}`;
 
-  const res = await fetchWithRetry(`${process.env.GITHUB_CODELOAD_BASE ?? "https://codeload.github.com"}/${location}/tar.gz/${encodeURIComponent(branch)}`, { headers });
+  const res = await fetchWithRetry(`${process.env.GITHUB_CODELOAD_BASE ?? "https://codeload.github.com"}/${repoPath}/tar.gz/${encodeURIComponent(branch)}`, { headers });
   if (!res.ok || !res.body) throw new Error(rateLimitHint(res) ?? `GitHub download failed (${res.status}). Check owner/name, branch and access permissions.`);
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "brainwhite-"));
   await streamPipeline(Readable.fromWeb(res.body as never), tar.x({ cwd: dir, strip: 1 }));
 
   let sha: string | null = null;
   try {
-    const c = await fetchWithRetry(`${process.env.GITHUB_API_BASE ?? "https://api.github.com"}/repos/${location}/commits/${encodeURIComponent(branch)}`, { headers });
+    const c = await fetchWithRetry(`${process.env.GITHUB_API_BASE ?? "https://api.github.com"}/repos/${repoPath}/commits/${encodeURIComponent(branch)}`, { headers });
     if (c.ok) sha = (await c.json()).sha;
   } catch {}
   return { root: dir, files: await walk(dir), sha, cleanup: () => fs.rm(dir, { recursive: true, force: true }) };

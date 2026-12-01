@@ -1,13 +1,15 @@
 import { db } from "../db";
 import { getOrgGithubToken } from "./github-app";
+import { githubRepoPath } from "../github-repo";
 
 // Creates a GitHub issue when GitHub App / custom PAT / GITHUB_TOKEN + a github-sourced repo exist;
 // otherwise a local placeholder number so the rest of the flow (linking, auto-status) still works in dev (ADM-10).
 export async function createIssueForTask(orgId: string, repoId: string | null, title: string, body: string) {
   const repo = repoId ? await db.repository.findFirst({ where: { id: repoId, orgId } }) : null;
   const token = await getOrgGithubToken(orgId);
-  if (repo?.source === "github" && token) {
-    const r = await fetch(`https://api.github.com/repos/${repo.location}/issues`, {
+  const repoPath = repo?.source === "github" ? githubRepoPath(repo.location) : null;
+  if (repoPath && token) {
+    const r = await fetch(`https://api.github.com/repos/${repoPath}/issues`, {
       method: "POST",
       headers: { Authorization: `Bearer ${token}`, "User-Agent": "brainwhite", Accept: "application/vnd.github+json" },
       body: JSON.stringify({ title, body, labels: ["onboarding"] }),
@@ -44,8 +46,9 @@ export async function assignIssue(
     login = loginOrIssueNumber as string;
   }
 
-  if (!token) return;
-  await fetch(`https://api.github.com/repos/${repoLocation}/issues/${issueNumber}/assignees`, {
+  const repoPath = githubRepoPath(repoLocation);
+  if (!token || !repoPath || !Number.isSafeInteger(issueNumber) || issueNumber < 1) return;
+  await fetch(`https://api.github.com/repos/${repoPath}/issues/${issueNumber}/assignees`, {
     method: "POST",
     headers: { Authorization: `Bearer ${token}`, "User-Agent": "brainwhite", Accept: "application/vnd.github+json" },
     body: JSON.stringify({ assignees: [login] }),
