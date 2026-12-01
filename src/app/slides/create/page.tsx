@@ -79,7 +79,7 @@ export default function CreateSlideDeckPage() {
                     key={audience}
                     type="button"
                     onClick={() =>
-                      setFormData({ ...formData, audience: audience as any })
+                      setFormData({ ...formData, audience: audience as typeof formData.audience })
                     }
                     className={`px-4 py-3 rounded-lg text-sm font-medium border transition-colors ${
                       formData.audience === audience

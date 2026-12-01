@@ -20,11 +20,11 @@ const views = [
           <span>app/components/header.tsx</span>
         </div>
         <div className="space-y-2">
-          <p><span className="text-pink-400">import</span> {"{ NextResponse }"} <span className="text-pink-400">from</span> <span className="text-green-300">'next/server'</span>;</p>
+          <p><span className="text-pink-400">import</span> {"{ NextResponse }"} <span className="text-pink-400">from</span> <span className="text-green-300">&apos;next/server&apos;</span>;</p>
           <p className="opacity-50">...</p>
           <p><span className="text-pink-400">export async function</span> <span className="text-blue-400">POST</span>(req: Request) {"{"}</p>
-          <p className="pl-4 text-zinc-500">// Brainwhite Context: We use NextAuth v5 here.</p>
-          <p className="pl-4 text-zinc-500">// Check internal docs: "Authentication Flow 2026"</p>
+          <p className="pl-4 text-zinc-500">{"// Brainwhite Context: We use NextAuth v5 here."}</p>
+          <p className="pl-4 text-zinc-500">{"// Check internal docs: \"Authentication Flow 2026\""}</p>
           <p className="pl-4">{"}"}</p>
         </div>
         
@@ -32,7 +32,7 @@ const views = [
         <div className="absolute bottom-4 right-4 bg-zinc-900 border border-zinc-800 rounded-lg p-3 w-64 shadow-2xl">
           <p className="text-xs text-zinc-400 mb-2 font-sans">Brainwhite Assistant</p>
           <div className="bg-zinc-800 rounded p-2 text-xs font-sans text-zinc-200">
-            It looks like you're exploring the auth flow. Our SSO integration is handled in middleware.ts. Want me to explain how it works?
+            It looks like you&apos;re exploring the auth flow. Our SSO integration is handled in middleware.ts. Want me to explain how it works?
           </div>
         </div>
       </div>

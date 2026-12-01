@@ -84,7 +84,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    let parsed: any;
+    let parsed: { title?: string; code?: string; description?: string };
     try {
       parsed = JSON.parse(result.text);
     } catch {

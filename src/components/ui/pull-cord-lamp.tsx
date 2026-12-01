@@ -62,19 +62,149 @@ const isDark = (host: Element, mq: MediaQueryList | null): boolean => {
  * No dependencies. The exported helpers are pure and tested in Node.
  */
 
-const clamp = (n: any, lo: any, hi: any) => Math.min(hi, Math.max(lo, n));
-const smooth = (a: any, b: any, x: any) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+/** An RGB or RGBA colour, or any short numeric vector, as a plain list of numbers. */
+type Vec = number[];
+
+/** A lamp's size and fittings, in metres (see STYLES). */
+interface Style {
+  left: number;
+  right: number;
+  bottom: number;
+  rim: number;
+  R: number;
+  bulb: number;
+  anchor: readonly number[];
+  cord: number;
+  mass: number;
+  cm: number;
+}
+
+/** What a shade, cord and acorn are made of. */
+interface Material {
+  key: string;
+  metal: string;
+  amb: number;
+  kd: number;
+  ks: number;
+  gloss: number;
+  env: number;
+  grain: number;
+  cord: string;
+  cordDark: string;
+  cordLight: string;
+  shadow: number;
+  lip: number;
+  acorn?: string;
+}
+
+/** A canvas frame for a sprite: device px per metre and where the lamp's origin sits in it. */
+interface Frame {
+  k: number;
+  ox: number;
+  oy: number;
+  w: number;
+  h: number;
+}
+
+/** A turned part: its profile radius `r(y)` over y0�y1 in the lamp frame (m). */
+interface Part {
+  r: (y: number) => number;
+  y0: number;
+  y1: number;
+  top?: string;
+  bottom?: string;
+  world?: boolean;
+  x?: number;
+}
+
+/** Shades one point of a turned part from its surface normal; returns linear [r, g, b, a]. */
+type Shader = (nx: number, ny: number, nz: number, x?: number, y?: number) => Vec;
+type UnderShader = (qx: number, e: number, x: number, y: number) => Vec;
+
+/** The pull cord's rig: the cord's nodes, the switch plunger and the swaying lamp. */
+interface Rig {
+  style: string;
+  st: Style;
+  N: number;
+  Ls: number;
+  seg: number;
+  x: Float64Array;
+  y: Float64Array;
+  vx: Float64Array;
+  vy: Float64Array;
+  m: Float64Array;
+  fx: Float64Array;
+  fy: Float64Array;
+  theta: number;
+  omega: number;
+  e: number;
+  ev: number;
+  armed: boolean;
+  tension: number;
+  L: number;
+  I: number;
+  cTheta: number;
+}
+
+/** A hand holding one cord node toward a point. */
+interface Hand {
+  node: number;
+  x: number;
+  y: number;
+}
+
+/** A sprite and where its origin sits in it, in CSS px. */
+interface Sprite {
+  c: HTMLCanvasElement;
+  ox: number;
+  oy: number;
+  w: number;
+  h: number;
+}
+
+/** Everything bake() draws once per size and finish. */
+interface Sprites {
+  mat: Material;
+  dpr: number;
+  S: number;
+  frame: { ox: number; oy: number; w: number; h: number };
+  inside?: HTMLCanvasElement;
+  pod?: HTMLCanvasElement;
+  insideOn?: HTMLCanvasElement;
+  bulb: HTMLCanvasElement;
+  bulbSheen: HTMLCanvasElement;
+  glassPath: Path2D;
+  body: HTMLCanvasElement;
+  sheen?: HTMLCanvasElement;
+  shellPath?: Path2D;
+  lipPath?: Path2D;
+  glowFrame: { x: number; y: number; w: number };
+  glow: HTMLCanvasElement[];
+  cup: HTMLCanvasElement;
+  cupFrame: { ox: number; oy: number; w: number; h: number };
+  acorn: HTMLCanvasElement;
+  acornFrame: { ox: number; oy: number; w: number; h: number };
+  lampShadow: Sprite;
+  acornShadow: Sprite;
+  cupShadow: Sprite;
+  pool: { c: HTMLCanvasElement; w: number; h: number; ox: number; oy: number };
+  bulbCentre: number;
+  warmRgb: Vec;
+}
+
+const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
+const smooth = (a: number, b: number, x: number) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 
 // ---------------------------------------------------------------- the room lamp
 
 /** Screen direction toward the room lamp: 0° is from above, clockwise, y down. */
-function lampOf(light: any) {
+function lampOf(light: number) {
   const t = (light * Math.PI) / 180;
   return { lx: Math.sin(t), ly: -Math.cos(t) };
 }
 
 /** The room lamp as a 3D unit vector (x right, y down, z toward the viewer), `off` degrees off the line of sight. */
-function lampVector(light: any, off = 55) {
+function lampVector(light: number, off = 55): Vec {
   const { lx, ly } = lampOf(light);
   const e = (off * Math.PI) / 180;
   return [lx * Math.sin(e), ly * Math.sin(e), Math.cos(e)];
@@ -83,7 +213,7 @@ function lampVector(light: any, off = 55) {
 // ---------------------------------------------------------------- the filament
 
 /** Blackbody colour at T kelvin, 0–255 per channel (Tanner Helland's fit). */
-function blackbody(T: any) {
+function blackbody(T: number): Vec {
   const t = T / 100;
   const r = t <= 66 ? 255 : 329.698727446 * (t - 60) ** -0.1332047592;
   const g = t <= 66 ? 99.4708025861 * Math.log(t) - 161.1195681661 : 288.1221695283 * (t - 60) ** -0.0755148492;
@@ -104,7 +234,7 @@ const FILAMENT = Object.freeze({ room: 300, draper: 760, tau: 0.15, subStep: 1 /
  * and k chosen so it settles at `warm`. Clamped and sub-stepped: a tab that
  * returns after 2.5 s advances one sane frame.
  */
-function stepFilament(T: any, on: any, dt: any, warm = 2700, tau = FILAMENT.tau) {
+function stepFilament(T: number, on: boolean, dt: number, warm = 2700, tau = FILAMENT.tau) {
   const Tr = FILAMENT.room;
   const rate = warm / tau;
   const span = warm ** 4 - Tr ** 4;
@@ -119,7 +249,7 @@ function stepFilament(T: any, on: any, dt: any, warm = 2700, tau = FILAMENT.tau)
 }
 
 /** How brightly the filament glows, 0–1, as drawn: nothing below the Draper point, full at the warm temperature. */
-const glowOf = (T: any, warm = 2700) => clamp((T - FILAMENT.draper) / (warm - FILAMENT.draper), 0, 1) ** 1.6;
+const glowOf = (T: number, warm = 2700) => clamp((T - FILAMENT.draper) / (warm - FILAMENT.draper), 0, 1) ** 1.6;
 
 // ---------------------------------------------------------------- the switch
 
@@ -136,7 +266,7 @@ const SWITCH = Object.freeze({
 });
 
 /** The force the switch pushes back with at extension `e`. */
-function switchForce(e: any, armed: any, sw = SWITCH) {
+function switchForce(e: number, armed: boolean, sw = SWITCH) {
   if (e <= 0) return sw.preload;
   if (!armed) return sw.preload + sw.rate * sw.after * e;
   const c = sw.click * sw.bumpAt;
@@ -152,7 +282,7 @@ function switchForce(e: any, armed: any, sw = SWITCH) {
  * `anchor` is where the pull cord leaves the switch; `cord` is the default
  * pull-cord length; `mass` and `cm` make the pendulum.
  */
-const STYLES: Readonly<Record<string, any>> = Object.freeze({
+const STYLES: Readonly<Record<string, Style>> = Object.freeze({
   dome: Object.freeze({ left: 0.143, right: 0.143, bottom: 0.19, rim: 0.155, R: 0.14, bulb: 0.105, anchor: [0.056, 0.153], cord: 0.26, mass: 1.1, cm: 0.09 }),
   tube: Object.freeze({ left: 0.075, right: 0.075, bottom: 0.28, rim: 0.25, R: 0.072, bulb: 0.19, anchor: [0.05, 0.248], cord: 0.24, mass: 0.9, cm: 0.13 }),
   bare: Object.freeze({ left: 0.032, right: 0.056, bottom: 0.17, rim: 0.062, R: 0.0205, bulb: 0.084, anchor: [0.047, 0.042], cord: 0.2, mass: 0.35, cm: 0.05 }),
@@ -174,7 +304,7 @@ const MIN_DROP = 0.035;
  * ceiling pivot sits. A tall narrow box (a toggle hanging from a nav) is
  * width-bound and gets a long cable; a wide hero is height-bound.
  */
-function layout(W: any, H: any, style = 'dome', cord = 1) {
+function layout(W: number, H: number, style = 'dome', cord = 1) {
   const st = STYLES[style] ?? STYLES.dome;
   const Lp = st.cord * clamp(+cord || 1, 0.4, 2);
   const left = st.left;
@@ -194,6 +324,8 @@ function layout(W: any, H: any, style = 'dome', cord = 1) {
   };
 }
 
+type Layout = ReturnType<typeof layout>;
+
 // ---------------------------------------------------------------- the rig
 
 const RIG = Object.freeze({
@@ -208,16 +340,16 @@ const RIG = Object.freeze({
  * seated and armed, the lamp plumb. Positions in metres from the ceiling
  * pivot, y down.
  */
-function makeRig({ style = 'dome', Ls = 0.3, Lp }: any = {}) {
+function makeRig({ style = 'dome', Ls = 0.3, Lp }: { style?: string; Ls?: number; Lp?: number } = {}): Rig {
   const st = STYLES[style] ?? STYLES.dome;
   const N = RIG.segments;
   const len = Lp ?? st.cord;
   const n = N + 1; // node 0 is the anchor (on the lamp), 1…N the cord, N the acorn
-  const r: any = {
+  const r: Rig = {
     style, st, N, Ls, seg: len / N,
     x: new Float64Array(n), y: new Float64Array(n), vx: new Float64Array(n), vy: new Float64Array(n),
     m: new Float64Array(n), fx: new Float64Array(n), fy: new Float64Array(n),
-    theta: 0, omega: 0, e: 0, ev: 0, armed: true, tension: 0,
+    theta: 0, omega: 0, e: 0, ev: 0, armed: true, tension: 0, L: 0, I: 0, cTheta: 0,
   };
   for (let i = 1; i <= N; i += 1) r.m[i] = i === N ? ACORN.mass : RIG.nodeMass;
   const L = Math.max(RIG.minPendulum, Ls + st.cm);
@@ -232,7 +364,7 @@ function makeRig({ style = 'dome', Ls = 0.3, Lp }: any = {}) {
 }
 
 /** Where the cord leaves the lamp, in the room, for the lamp's current angle. */
-function anchorOf(r: any, theta = r.theta) {
+function anchorOf(r: Rig, theta = r.theta): [number, number] {
   const [lx, ly] = r.st.anchor;
   const s = Math.sin(theta);
   const c = Math.cos(theta);
@@ -241,14 +373,14 @@ function anchorOf(r: any, theta = r.theta) {
 }
 
 /** A point of the lamp's own frame, in the room. */
-function lampPoint(r: any, lx: any, ly: any, theta = r.theta): [number, number] {
+function lampPoint(r: Rig, lx: number, ly: number, theta = r.theta): [number, number] {
   const s = Math.sin(theta);
   const c = Math.cos(theta);
   const d = r.Ls + ly;
   return [d * s + lx * c, d * c - lx * s];
 }
 
-function substep(r: any, h: any, hand: any, events: any) {
+function substep(r: Rig, h: number, hand: Hand | null, events: string[]) {
   const { N, x, y, vx, vy, m, fx, fy } = r;
   const sw = SWITCH;
   const s = Math.sin(r.theta);
@@ -325,8 +457,8 @@ function substep(r: any, h: any, hand: any, events: any) {
  * Returns the switch events in order: 'click' when the latch trips (the
  * lamp toggles), 'reset' when it re-arms.
  */
-function stepRig(r: any, dt: any, hand = null) {
-  const events: any = [];
+function stepRig(r: Rig, dt: number, hand: Hand | null = null) {
+  const events: string[] = [];
   let left = clamp(Number.isFinite(dt) ? dt : 0, 0, RIG.maxStep);
   while (left > 1e-9) {
     const h = Math.min(left, RIG.subStep);
@@ -337,14 +469,14 @@ function stepRig(r: any, dt: any, hand = null) {
 }
 
 /** Still, to within `eps` m/s everywhere (the caller scales it to a fraction of a pixel). */
-function rigSettled(r: any, eps = 0.002) {
+function rigSettled(r: Rig, eps = 0.002) {
   for (let i = 1; i <= r.N; i += 1) if (Math.abs(r.vx[i]) > eps || Math.abs(r.vy[i]) > eps) return false;
   if (Math.abs(r.omega) * (r.Ls + 0.3) > eps) return false;
   return Math.abs(r.ev) <= eps;
 }
 
 /** Stop dead: what the loop does once motion is below a hundredth of a pixel a frame. */
-function freezeRig(r: any) {
+function freezeRig(r: Rig) {
   r.vx.fill(0);
   r.vy.fill(0);
   r.omega = 0;
@@ -352,14 +484,14 @@ function freezeRig(r: any) {
 }
 
 /** Let a new rig hang for a while so it wakes up already still. */
-function settleRig(r: any, seconds = 2) {
+function settleRig(r: Rig, seconds = 2) {
   for (let t = 0; t < seconds; t += 1 / 60) stepRig(r, 1 / 60);
   freezeRig(r);
   return r;
 }
 
 /** Where the acorn hangs at rest (the last node), for the programmed pull. */
-const acornOf = (r: any) => [r.x[r.N], r.y[r.N]];
+const acornOf = (r: Rig): [number, number] => [r.x[r.N], r.y[r.N]];
 
 /** The depth of a full programmed pull below rest, in metres: past the stop, with the hand's lag. */
 const PULL_DEPTH = SWITCH.travel + 0.014;
@@ -374,7 +506,7 @@ const PULL_DEPTH = SWITCH.travel + 0.014;
  * The edge is soft by the bulb's size; the white inside of a shade adds to
  * what goes down.
  */
-function wallLight(x: any, y: any, style = 'dome', d = 0.2) {
+function wallLight(x: number, y: number, style = 'dome', d = 0.2) {
   const st = STYLES[style] ?? STYLES.dome;
   const r2 = x * x + y * y + d * d;
   const bulbY = st.bulb + BULB.centre; // lamp frame
@@ -413,7 +545,7 @@ const BULBS: readonly string[] = Object.freeze(['clear', 'frosted']);
  * `cord` the textile cable and pull cord; the inside of a shade is white
  * enamel on both finishes, as on the real thing.
  */
-const MATERIALS: Readonly<Record<string, any>> = Object.freeze({
+const MATERIALS: Readonly<Record<string, Material>> = Object.freeze({
   aluminium: Object.freeze({
     key: 'aluminium', metal: '#bdbfbc', amb: 0.22, kd: 0.74, ks: 0.1, gloss: 7, env: 0.04, grain: 0.035,
     cord: '#c9c8c2', cordDark: '#8e8d88', cordLight: '#f4f3ee', shadow: 0.3, lip: 0.55,
@@ -451,15 +583,15 @@ const SRGB = (() => {
   }
   return t;
 })();
-const toLin = (c: any) => { const v = c / 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
-const hexRgb = (h: any) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
-const hexLin = (h: any) => hexRgb(h).map(toLin);
-const css = (rgb: any, a = 1) => `rgba(${rgb.map((v: any) => Math.round(v)).join(', ')}, ${clamp(a, 0, 1).toFixed(3)})`;
-const mixRgb = (a: any, b: any, t: any) => a.map((v: any, i: any) => v + (b[i] - v) * clamp(t, 0, 1));
-const canvasOf = (w: any, h: any) => { const c = document.createElement('canvas'); c.width = Math.max(1, Math.ceil(w)); c.height = Math.max(1, Math.ceil(h)); return c; };
-let probe = null;
+const toLin = (c: number) => { const v = c / 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+const hexRgb = (h: string) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+const hexLin = (h: string) => hexRgb(h).map(toLin);
+const css = (rgb: Vec, a = 1) => `rgba(${rgb.map((v) => Math.round(v)).join(', ')}, ${clamp(a, 0, 1).toFixed(3)})`;
+const mixRgb = (a: Vec, b: Vec, t: number): Vec => a.map((v, i) => v + (b[i] - v) * clamp(t, 0, 1));
+const canvasOf = (w: number, h: number) => { const c = document.createElement('canvas'); c.width = Math.max(1, Math.ceil(w)); c.height = Math.max(1, Math.ceil(h)); return c; };
+let probe: CanvasRenderingContext2D | null = null;
 /** Any opaque CSS colour (hex, rgb(), oklch() …) as #rrggbb, the form the maths here reads: painted as one pixel and read back. */
-const hex = (value: any) => {
+const hex = (value: string) => {
   probe ??= canvasOf(1, 1).getContext('2d', { willReadFrequently: true })!;
   probe.clearRect(0, 0, 1, 1);
   probe.fillStyle = '#000000';
@@ -468,7 +600,7 @@ const hex = (value: any) => {
   const [r, g, b] = probe.getImageData(0, 0, 1, 1).data;
   return `#${((1 << 24) | (r << 16) | (g << 8) | b).toString(16).slice(1)}`;
 };
-const hexOf = (rgb: any) => `#${((1 << 24) | (Math.round(rgb[0]) << 16) | (Math.round(rgb[1]) << 8) | Math.round(rgb[2])).toString(16).slice(1)}`;
+const hexOf = (rgb: Vec) => `#${((1 << 24) | (Math.round(rgb[0]) << 16) | (Math.round(rgb[1]) << 8) | Math.round(rgb[2])).toString(16).slice(1)}`;
 
 /**
  * The lamp's material from a page's object tokens: its metal is the finish's
@@ -476,9 +608,9 @@ const hexOf = (rgb: any) => `#${((1 << 24) | (Math.round(rgb[0]) << 16) | (Math.
  * light on it, its shadow the finish's own; a matte finish (chalk) takes no
  * sheen and no reflection. The shading numbers are the two named materials'.
  */
-function materialFrom(frame: any, edge: any, shadow: any, matte: any, glow = 0) {
+function materialFrom(frame: string, edge: string, shadow: number, matte: boolean, glow = 0): Material {
   const rgb = hexRgb(frame);
-  const to = (t: any) => hexOf(mixRgb(rgb, hexRgb(edge), t));
+  const to = (t: number) => hexOf(mixRgb(rgb, hexRgb(edge), t));
   return Object.freeze({
     key: `page|${frame}|${edge}|${shadow}|${matte ? 1 : 0}|${glow}`,
     metal: frame, amb: 0.23, kd: 0.77, ks: matte ? 0 : 0.1, gloss: 7, env: matte ? 0 : 0.04, grain: matte ? 0.06 : 0.04,
@@ -499,12 +631,12 @@ const THEME_FALLBACK: Readonly<Record<string, readonly [string, string]>> = Obje
 });
 
 /** A variable's value as a CSS colour: bare "H S% L%" components (shadcn's own form) become hsl(), a full colour (oklch(), #hex) is used as it is. */
-function themeVar(el: any, name: string, darkFallback: boolean) {
+function themeVar(el: Element, name: string, darkFallback: boolean) {
   const raw = getComputedStyle(el).getPropertyValue(`--${name}`).trim();
   const v = raw || THEME_FALLBACK[name][darkFallback ? 1 : 0];
   return /^[\d.]+(deg)?[\s,]+[\d.]+%[\s,]+[\d.]+%(\s*\/\s*[\d.%]+)?$/.test(v) ? `hsl(${v})` : v;
 }
-const luma = (h: any) => { const [r, g, b] = hexRgb(h); return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255; };
+const luma = (h: string) => { const [r, g, b] = hexRgb(h); return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255; };
 
 /**
  * The lamp made from the page's shadcn variables: the ground (--background)
@@ -512,7 +644,7 @@ const luma = (h: any) => { const [r, g, b] = hexRgb(h); return (0.2126 * r + 0.7
  * --muted-foreground, its bright edge --background on a light page and
  * --foreground lifted from the metal on a dark one.
  */
-function themeMaterial(el: any, systemDark: boolean) {
+function themeMaterial(el: Element, systemDark: boolean) {
   const bg = hex(themeVar(el, 'background', systemDark));
   const dark = luma(bg) < 0.45;
   const border = hex(themeVar(el, 'border', dark));
@@ -522,15 +654,15 @@ function themeMaterial(el: any, systemDark: boolean) {
   const edge = dark ? hexOf(mixRgb(hexRgb(frame), hexRgb(fg), 0.5)) : bg;
   return materialFrom(frame, edge, dark ? 0.45 : 0.3, false);
 }
-const norm3 = (v: any) => { const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / l, v[1] / l, v[2] / l]; };
+const norm3 = (v: Vec): Vec => { const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / l, v[1] / l, v[2] / l]; };
 
 /** A premultiplied, linear-light paint buffer, turned into a canvas at the end. */
 class Paint {
-  w: any;
-  h: any;
-  d: any;
-  constructor(w: any, h: any) { this.w = Math.max(1, Math.ceil(w)); this.h = Math.max(1, Math.ceil(h)); this.d = new Float32Array(this.w * this.h * 4); }
-  over(i: any, j: any, r: any, g: any, b: any, a: any) {
+  w: number;
+  h: number;
+  d: Float32Array;
+  constructor(w: number, h: number) { this.w = Math.max(1, Math.ceil(w)); this.h = Math.max(1, Math.ceil(h)); this.d = new Float32Array(this.w * this.h * 4); }
+  over(i: number, j: number, r: number, g: number, b: number, a: number) {
     if (a <= 0 || i < 0 || j < 0 || i >= this.w || j >= this.h) return;
     const k = (j * this.w + i) * 4;
     const d = this.d;
@@ -568,7 +700,7 @@ class Paint {
  * shows its underside and an open shade shows nothing (its inside is drawn
  * separately). `shade(nx, ny, nz, x, y)` returns linear [r, g, b, a].
  */
-function turned(buf: any, fr: any, part: any, shade: any, under?: any) {
+function turned(buf: Paint, fr: Frame, part: Part, shade: Shader, under?: UnderShader) {
   const { k, ox, oy } = fr;
   const s = ELEVATION;
   const { y0, y1 } = part;
@@ -620,18 +752,18 @@ function turned(buf: any, fr: any, part: any, shade: any, under?: any) {
 }
 
 /** Cheap stable noise in [0, 1) for a 2D point. */
-const hashXY = (x: any, y: any) => {
+const hashXY = (x: number, y: number) => {
   let h = (Math.floor(x) * 374761393 + Math.floor(y) * 668265263) | 0;
   h = Math.imul(h ^ (h >>> 13), 1274126177);
   return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
 };
 
 /** Bead-blasted metal or soft-touch paint under the room lamp: ambient from the ceiling, Lambert, a broad sheen. */
-function metalShader(mat: any, L: any, V: any, { spec = true, sheenOnly = false } = {}) {
+function metalShader(mat: Material, L: Vec, V: Vec, { spec = true, sheenOnly = false } = {}): Shader {
   const albedo = hexLin(mat.metal);
   const H = norm3([L[0] + V[0], L[1] + V[1], L[2] + V[2]]);
   const grain = mat.grain ?? 0;
-  return (nx: any, ny: any, nz: any, x = 0, y = 0) => {
+  return (nx: number, ny: number, nz: number, x = 0, y = 0) => {
     const ndl = nx * L[0] + ny * L[1] + nz * L[2];
     const ndh = Math.max(0, nx * H[0] + ny * H[1] + nz * H[2]);
     // Bead-blast: a fine, even grain in the surface, fixed to the part.
@@ -650,16 +782,16 @@ function metalShader(mat: any, L: any, V: any, { spec = true, sheenOnly = false 
 }
 
 /** The underside of a solid turned part: a flat face turned away from the lamp, lit only by the room. */
-const undersideShader = (mat: any) => {
+const undersideShader = (mat: Material): UnderShader => {
   const albedo = hexLin(mat.metal);
-  return (qx: any, e: any) => {
+  return (qx: number, e: number) => {
     const l = mat.amb * (0.32 + 0.12 * e) * (1 - 0.25 * qx * qx);
     return [albedo[0] * l, albedo[1] * l, albedo[2] * l, 1];
   };
 };
 
 /** The A60 envelope's radius at y (m) below the cap. */
-function bulbRadius(y: any) {
+function bulbRadius(y: number) {
   const { neck, R, centre } = BULB;
   if (y <= 0) return neck;
   if (y <= centre) return neck + (R - neck) * Math.sin((y / centre) * (Math.PI / 2)) ** 1.35;
@@ -668,15 +800,15 @@ function bulbRadius(y: any) {
 }
 
 /** Canvas helpers that draw in metres of the lamp frame. */
-function withFrame(g: any, fr: any) { g.setTransform(fr.k, 0, 0, fr.k, fr.ox, fr.oy); }
+function withFrame(g: CanvasRenderingContext2D, fr: Frame) { g.setTransform(fr.k, 0, 0, fr.k, fr.ox, fr.oy); }
 
 /** The glass outline as a Path2D, in metres, cap at y = top. */
-function bulbPath(top: any) {
+function bulbPath(top: number) {
   const p = new Path2D();
   const steps = 96;
   const bottom = BULB.centre + BULB.R;
   // Denser toward the bottom, where the round of the glass turns fastest.
-  const at = (i: any) => bottom * (1 - (1 - i / steps) ** 2);
+  const at = (i: number) => bottom * (1 - (1 - i / steps) ** 2);
   for (let i = 0; i <= steps; i += 1) {
     const y = at(i);
     const x = -bulbRadius(y);
@@ -691,7 +823,7 @@ function bulbPath(top: any) {
 }
 
 /** A turned outline as a Path2D (m): the profile down one side, the front arc of the bottom, up the other. */
-function turnedPath(r: any, y0: any, y1: any, { topArc = false } = {}) {
+function turnedPath(r: (y: number) => number, y0: number, y1: number, { topArc = false } = {}) {
   const p = new Path2D();
   const s = ELEVATION;
   const n = 40;
@@ -719,7 +851,7 @@ function turnedPath(r: any, y0: any, y1: any, { topArc = false } = {}) {
 }
 
 /** The parts of each lamp as profiles, in the lamp frame (m). */
-function partsOf(style: any): any {
+function partsOf(style: string): Record<string, Part> {
   const st = STYLES[style];
   if (style === 'dome') {
     const top = 0.02;
@@ -727,7 +859,7 @@ function partsOf(style: any): any {
     return {
       grip: { r: () => 0.0085, y0: -0.004, y1: 0.028, top: 'cut' },
       shell: {
-        r: (y: any) => (y >= skirt ? st.R : Math.max(0.021, st.R * Math.sqrt(Math.max(0, 1 - (1 - (y - top) / (skirt - top)) ** 2)) ** 0.92)),
+        r: (y: number) => (y >= skirt ? st.R : Math.max(0.021, st.R * Math.sqrt(Math.max(0, 1 - (1 - (y - top) / (skirt - top)) ** 2)) ** 0.92)),
         y0: top, y1: st.rim, top: 'cut', world: true,
       },
     };
@@ -741,7 +873,7 @@ function partsOf(style: any): any {
   return {
     holder: {
       // Turned aluminium: a shoulder, the body, two cut grooves near the mouth.
-      r: (y: any) => {
+      r: (y: number) => {
         if (y < 0.006) return 0.0105 + (0.0205 - 0.0105) * smooth(0, 0.006, y);
         const g1 = Math.exp(-(((y - 0.046) / 0.0011) ** 2));
         const g2 = Math.exp(-(((y - 0.051) / 0.0011) ** 2));
@@ -750,7 +882,7 @@ function partsOf(style: any): any {
       y0: 0, y1: st.rim, top: 'cut',
     },
     base: {
-      r: (y: any) => 0.0132 + 0.0009 * Math.cos(((y - st.rim) / 0.0036) * Math.PI * 2),
+      r: (y: number) => 0.0132 + 0.0009 * Math.cos(((y - st.rim) / 0.0036) * Math.PI * 2),
       y0: st.rim, y1: st.bulb, top: 'cut',
     },
     pod: { r: () => 0.0075, x: st.anchor[0], y0: 0.012, y1: st.anchor[1], top: 'arc' },
@@ -764,14 +896,13 @@ function partsOf(style: any): any {
  * lit, the bulb cold and at GLOW_LEVELS temperatures, the ceiling cup, the
  * acorn, the shadows, and the scallop of light on the wall.
  */
-function bake(o: any, lay: any, dpr: any, mat: any) {
+function bake(o: Options, lay: Layout, dpr: number, mat: Material): Sprites {
   const st = STYLES[o.shade];
   const S = lay.S;
   const k = S * dpr; // device px per metre
   const L = lampVector(o.light);
   const V = norm3([0, ELEVATION, Math.sqrt(1 - ELEVATION ** 2)]);
   const parts = partsOf(o.shade);
-  const out: any = { mat, dpr, S };
   const bulbTop = st.bulb;
   const bc = bulbTop + BULB.centre; // bulb centre, lamp frame
 
@@ -781,9 +912,12 @@ function bake(o: any, lay: any, dpr: any, mat: any) {
   const lampTop = -0.012;
   const lampBottom = Math.max(st.bottom, st.rim + ELEVATION * st.R) + 0.012;
   const fr = { k, ox: lampW * k, oy: -lampTop * k, w: 2 * lampW * k, h: (lampBottom - lampTop) * k };
-  out.frame = { ox: lampW * S, oy: -lampTop * S, w: 2 * lampW * S, h: (lampBottom - lampTop) * S };
+  const frame = { ox: lampW * S, oy: -lampTop * S, w: 2 * lampW * S, h: (lampBottom - lampTop) * S };
 
   // ---- the inside of the shade, cold and lit
+  let inside: HTMLCanvasElement | undefined;
+  let podSprite: HTMLCanvasElement | undefined;
+  let insideOn: HTMLCanvasElement | undefined;
   if (parts.shell) {
     const R = st.R;
     const rim = st.rim;
@@ -820,7 +954,7 @@ function bake(o: any, lay: any, dpr: any, mat: any) {
       }
     }
     // The switch body hangs from the socket beside the bulb, into the opening.
-    out.inside = off.canvas();
+    inside = off.canvas();
     const pod = canvasOf(fr.w, fr.h);
     const pg = pod.getContext('2d')!;
     withFrame(pg, fr);
@@ -840,15 +974,15 @@ function bake(o: any, lay: any, dpr: any, mat: any) {
     pg.fillStyle = 'rgba(0, 0, 0, 0.55)';
     pg.beginPath(); pg.ellipse(ax, ay, 0.0055, 0.0055 * s, 0, 0, Math.PI * 2); pg.fill();
     pg.restore();
-    out.pod = pod;
-    out.insideOn = on.canvas();
+    podSprite = pod;
+    insideOn = on.canvas();
   }
 
   // ---- the bulb, cold
   const glass = new Paint(fr.w, fr.h);
   const glassSheen = new Paint(fr.w, fr.h);
-  const bulbPart = { r: (y: any) => bulbRadius(y - bulbTop), y0: bulbTop, y1: bulbTop + BULB.centre + BULB.R * 0.999, top: 'cut' };
-  const room = (Rx: any, Ry: any, Rz: any) => {
+  const bulbPart: Part = { r: (y: number) => bulbRadius(y - bulbTop), y0: bulbTop, y1: bulbTop + BULB.centre + BULB.R * 0.999, top: 'cut' };
+  const room = (Rx: number, Ry: number, Rz: number) => {
     // The room in a reflection: a bright ceiling, a darker floor, and the lamp as a softbox.
     const ceiling = 0.07 + 0.2 * smooth(-0.2, 0.9, -Ry);
     const bx = Math.abs(Rx - L[0]);
@@ -861,7 +995,7 @@ function bake(o: any, lay: any, dpr: any, mat: any) {
     // Milk glass: it takes the room's light on the lit side, scatters it to a brighter edge, and lets the dark inside of the shade show through underneath.
     const milk = hexLin(MILK);
     const H = norm3([L[0] + V[0], L[1] + V[1], L[2] + V[2]]);
-    turned(glass, fr, { ...bulbPart, bottom: 'none' }, (nx: any, ny: any, nz: any) => {
+    turned(glass, fr, { ...bulbPart, bottom: 'none' }, (nx: number, ny: number, nz: number) => {
       const ndl = Math.max(0, nx * L[0] + ny * L[1] + nz * L[2]);
       const ndv = Math.max(0, nx * V[0] + ny * V[1] + nz * V[2]);
       const side = Math.max(0, (nx * L[0] + ny * L[1]) / Lh);
@@ -869,13 +1003,13 @@ function bake(o: any, lay: any, dpr: any, mat: any) {
       const l = 0.05 + 0.6 * wrap ** 1.4 + 0.07 * ndv + 0.04 * Math.max(0, -ny) + 0.24 * (1 - ndv) ** 2.2 * side;
       return [milk[0] * l, milk[1] * l, milk[2] * l, 0.74 + 0.24 * (1 - ndv) ** 1.3];
     });
-    turned(glassSheen, fr, { ...bulbPart, bottom: 'none' }, (nx: any, ny: any, nz: any) => {
+    turned(glassSheen, fr, { ...bulbPart, bottom: 'none' }, (nx: number, ny: number, nz: number) => {
       const ndh = Math.max(0, nx * H[0] + ny * H[1] + nz * H[2]);
       return [1, 1, 1, 0.07 * ndh ** 5 + 0.08 * ndh ** 14];
     });
   } else {
     // Clear glass: nearly nothing where it is seen face on, a dark thick edge where it grazes, a bright hairline where the room lamp catches that edge.
-    turned(glass, fr, { ...bulbPart, bottom: 'none' }, (nx: any, ny: any, nz: any) => {
+    turned(glass, fr, { ...bulbPart, bottom: 'none' }, (nx: number, ny: number, nz: number) => {
       const ndv = Math.max(0, nx * V[0] + ny * V[1] + nz * V[2]);
       const edge = 1 - ndv;
       const side = Math.max(0, (nx * L[0] + ny * L[1]) / Lh);
@@ -884,7 +1018,7 @@ function bake(o: any, lay: any, dpr: any, mat: any) {
       const a = rim + dark * (1 - rim);
       return [rim / a, rim / a * 0.98, rim / a * 0.95, a];
     });
-    turned(glassSheen, fr, { ...bulbPart, bottom: 'none' }, (nx: any, ny: any, nz: any) => {
+    turned(glassSheen, fr, { ...bulbPart, bottom: 'none' }, (nx: number, ny: number, nz: number) => {
       const ndv = Math.max(0, nx * V[0] + ny * V[1] + nz * V[2]);
       const F = 0.04 + 0.96 * (1 - ndv) ** 5;
       const Rx = 2 * ndv * nx - V[0];
@@ -900,9 +1034,8 @@ function bake(o: any, lay: any, dpr: any, mat: any) {
   const bulbCold = glass.canvas();
   if (o.bulb === 'clear') drawColdMount(bulbCold.getContext('2d')!, fr, bulbTop, bc, L);
   if (o.shade === 'bare') drawThreadsShadow(bulbCold.getContext('2d')!, fr, bulbTop);
-  out.bulb = bulbCold;
-  out.bulbSheen = glassSheen.canvas();
-  out.glassPath = bulbPath(bulbTop);
+  const bulbSheen = glassSheen.canvas();
+  const glassPath = bulbPath(bulbTop);
 
   // ---- the lamp body: turns with the sway
   const body = new Paint(fr.w, fr.h);
@@ -914,28 +1047,30 @@ function bake(o: any, lay: any, dpr: any, mat: any) {
     turned(body, fr, { ...parts.base, bottom: 'cut' }, metalShader({ ...MATERIALS.aluminium, metal: '#b9bab6', ks: 0.5, gloss: 30 }, L, V));
     // The switch pod on its arm.
     const pod = parts.pod;
-    turned(body, { ...fr, ox: fr.ox + pod.x * k }, { ...pod, bottom: 'solid' }, shadeBody, under);
+    turned(body, { ...fr, ox: fr.ox + (pod.x ?? 0) * k }, { ...pod, bottom: 'solid' }, shadeBody, under);
   } else {
     turned(body, fr, { ...parts.grip, bottom: 'cut' }, shadeBody);
     if (parts.shell.world) {
       // The dome: body here, its sheen in a layer that does not turn.
       turned(body, fr, { ...parts.shell, bottom: 'open' }, metalShader(mat, L, V, { spec: false }));
-      turned(sheen, fr, { ...parts.shell, bottom: 'open', r: (y: any) => parts.shell.r(y) + 0.004 }, metalShader(mat, L, V, { sheenOnly: true }));
+      turned(sheen, fr, { ...parts.shell, bottom: 'open', r: (y: number) => parts.shell.r(y) + 0.004 }, metalShader(mat, L, V, { sheenOnly: true }));
     } else {
       turned(body, fr, { ...parts.shell, bottom: 'open' }, shadeBody);
     }
   }
-  out.body = body.canvas();
-  const bg = out.body.getContext('2d')!;
+  const bodyCanvas = body.canvas();
+  const bg = bodyCanvas.getContext('2d')!;
   withFrame(bg, fr);
   if (o.shade === 'bare') drawPodArm(bg, st, mat);
   if (parts.shell) drawLip(bg, st, mat);
-  if (parts.shell?.world) out.sheen = sheen.canvas();
+  const sheenCanvas = parts.shell?.world ? sheen.canvas() : undefined;
+  let shellPath: Path2D | undefined;
+  let lipPath: Path2D | undefined;
   if (parts.shell) {
-    out.shellPath = turnedPath(parts.shell.r, parts.shell.y0 - 0.001, st.rim, { topArc: parts.shell.top === 'arc' });
+    shellPath = turnedPath(parts.shell.r, parts.shell.y0 - 0.001, st.rim, { topArc: parts.shell.top === 'arc' });
     const lip = new Path2D();
     lip.ellipse(0, st.rim, st.R - 0.0015, ELEVATION * (st.R - 0.0015), 0, Math.PI, Math.PI * 2);
-    out.lipPath = lip;
+    lipPath = lip;
   }
 
   // ---- the bulb at temperature. Its own small frame around the bulb, with the
@@ -944,18 +1079,18 @@ function bake(o: any, lay: any, dpr: any, mat: any) {
   const gfr = { k, ox: BLOOM * k, oy: (BLOOM - bc) * k, w: gk, h: gk };
   const gsx = fr.ox - BLOOM * k;
   const gsy = fr.oy + (bc - BLOOM) * k;
-  out.glowFrame = { x: -BLOOM * S, y: (bc - BLOOM) * S, w: 2 * BLOOM * S };
-  out.glow = [];
+  const glowFrame = { x: -BLOOM * S, y: (bc - BLOOM) * S, w: 2 * BLOOM * S };
+  const glow: HTMLCanvasElement[] = [];
   for (let lv = 1; lv <= GLOW_LEVELS; lv += 1) {
     const T = FILAMENT.draper + ((o.warmth - FILAMENT.draper) * lv) / GLOW_LEVELS;
     const gl = glowOf(T, o.warmth);
     const col = blackbody(T);
-    let c;
+    let c: HTMLCanvasElement;
     if (o.bulb === 'frosted') {
       const p = new Paint(gfr.w, gfr.h);
       const lin = mixRgb(col, HOT, 0.2 * gl).map(toLin);
       const fy = bc - 0.004;
-      turned(p, gfr, { ...bulbPart, bottom: 'none' }, (nx: any, ny: any, nz: any, x: any, y: any) => {
+      turned(p, gfr, { ...bulbPart, bottom: 'none' }, (nx: number, ny: number, nz: number, x = 0, y = 0) => {
         const ndv = Math.max(0, nx * V[0] + ny * V[1] + nz * V[2]);
         const hot = Math.exp(-((x * x + (y - fy) ** 2) / 0.00022));
         const e = gl * (0.7 + 0.3 * ndv) * (0.75 + 1.3 * hot);
@@ -971,45 +1106,45 @@ function bake(o: any, lay: any, dpr: any, mat: any) {
     const cg2 = c.getContext('2d')!;
     cg2.setTransform(1, 0, 0, 1, 0, 0);
     cg2.globalCompositeOperation = 'destination-out';
-    cg2.drawImage(out.body, -gsx, -gsy);
-    out.glow.push(c);
+    cg2.drawImage(bodyCanvas, -gsx, -gsy);
+    glow.push(c);
   }
 
   // ---- the ceiling cup
   const cupW = CANOPY.r + 0.01;
   const cfr = { k, ox: cupW * k, oy: (CANOPY.h + 0.004) * k, w: 2 * cupW * k, h: (CANOPY.h + 0.004 + ELEVATION * CANOPY.r + 0.006) * k };
   const cup = new Paint(cfr.w, cfr.h);
-  turned(cup, cfr, { r: (y: any) => CANOPY.r - 0.0015 * smooth(-0.004, 0, y), y0: -CANOPY.h - 0.004, y1: 0, top: 'cut', bottom: 'solid' }, shadeBody, under);
-  out.cup = cup.canvas();
-  const cg = out.cup.getContext('2d')!;
+  turned(cup, cfr, { r: (y: number) => CANOPY.r - 0.0015 * smooth(-0.004, 0, y), y0: -CANOPY.h - 0.004, y1: 0, top: 'cut', bottom: 'solid' }, shadeBody, under);
+  const cupCanvas = cup.canvas();
+  const cg = cupCanvas.getContext('2d')!;
   withFrame(cg, cfr);
   cg.fillStyle = 'rgba(0, 0, 0, 0.5)';
   cg.beginPath(); cg.ellipse(0, 0, 0.0065, 0.0065 * ELEVATION, 0, 0, Math.PI * 2); cg.fill();
-  out.cupFrame = { ox: cupW * S, oy: (CANOPY.h + 0.004) * S, w: 2 * cupW * S, h: cfr.h / dpr };
+  const cupFrame = { ox: cupW * S, oy: (CANOPY.h + 0.004) * S, w: 2 * cupW * S, h: cfr.h / dpr };
 
   // ---- the acorn: turned, hanging from its ferrule
   const aw = ACORN.r + 0.004;
   const afr = { k, ox: aw * k, oy: 0.003 * k, w: 2 * aw * k, h: (ACORN.len + 0.008) * k };
   const acorn = new Paint(afr.w, afr.h);
-  const acornR = (y: any) => {
+  const acornR = (y: number) => {
     const t = clamp(y / ACORN.len, 0, 1);
     const body = ACORN.r * Math.sin(Math.PI * t ** 1.55) ** 0.72;
     return Math.max(t < 0.2 ? 0.0024 : 0, body);
   };
   turned(acorn, afr, { r: acornR, y0: 0, y1: ACORN.len * 0.999, top: 'cut', bottom: 'none' }, metalShader({ ...mat, metal: mat.acorn ?? mat.metal, ks: mat.ks * 1.4, gloss: mat.gloss * 1.6 }, L, V));
-  out.acorn = acorn.canvas();
-  const ag = out.acorn.getContext('2d')!;
+  const acornCanvas = acorn.canvas();
+  const ag = acornCanvas.getContext('2d')!;
   withFrame(ag, afr);
   ag.strokeStyle = 'rgba(0, 0, 0, 0.35)';
   ag.lineWidth = 0.0006;
   const ringY = ACORN.len * 0.34;
   ag.beginPath(); ag.ellipse(0, ringY, acornR(ringY) * 0.98, acornR(ringY) * ELEVATION * 0.98, 0, 0, Math.PI); ag.stroke();
-  out.acornFrame = { ox: aw * S, oy: 0.003 * S, w: 2 * aw * S, h: afr.h / dpr };
+  const acornFrame = { ox: aw * S, oy: 0.003 * S, w: 2 * aw * S, h: afr.h / dpr };
 
   // ---- shadows on the wall: soft silhouettes, blurred once
   const sd = Math.max(0.5, dpr / 2);
   const blurPx = WALL.blur * S * sd;
-  const sil = (w: any, h: any, ox: any, oy: any, paint: any) => {
+  const sil = (w: number, h: number, ox: number, oy: number, paint: (g: CanvasRenderingContext2D) => void): Sprite => {
     const pad = Math.ceil(blurPx * 2.5);
     const c = canvasOf(w * sd + pad * 2, h * sd + pad * 2);
     const g = c.getContext('2d')!;
@@ -1019,10 +1154,10 @@ function bake(o: any, lay: any, dpr: any, mat: any) {
     paint(g);
     return { c, ox: ox + pad / sd, oy: oy + pad / sd, w: c.width / sd, h: c.height / sd };
   };
-  out.lampShadow = sil(out.frame.w, out.frame.h, out.frame.ox, out.frame.oy, (g: any) => {
-    if (out.shellPath) g.fill(out.shellPath);
-    if (out.shellPath) { g.beginPath(); g.ellipse(0, st.rim, st.R, ELEVATION * st.R, 0, 0, Math.PI * 2); g.fill(); }
-    g.fill(out.glassPath);
+  const lampShadow = sil(frame.w, frame.h, frame.ox, frame.oy, (g) => {
+    if (shellPath) g.fill(shellPath);
+    if (shellPath) { g.beginPath(); g.ellipse(0, st.rim, st.R, ELEVATION * st.R, 0, 0, Math.PI * 2); g.fill(); }
+    g.fill(glassPath);
     if (o.shade === 'bare') {
       g.fillRect(-0.0205, 0, 0.041, st.bulb);
       g.fillRect(st.anchor[0] - 0.0075, 0.012, 0.015, st.anchor[1] - 0.012);
@@ -1031,17 +1166,16 @@ function bake(o: any, lay: any, dpr: any, mat: any) {
       g.fillRect(-0.0085, 0, 0.017, 0.03);
     }
   });
-  out.acornShadow = sil(out.acornFrame.w, out.acornFrame.h, out.acornFrame.ox, out.acornFrame.oy, (g: any) => {
+  const acornShadow = sil(acornFrame.w, acornFrame.h, acornFrame.ox, acornFrame.oy, (g) => {
     g.beginPath();
     for (let i = 0; i <= 30; i += 1) { const y = (ACORN.len * i) / 30; g.lineTo(acornR(y), y); }
     for (let i = 30; i >= 0; i -= 1) { const y = (ACORN.len * i) / 30; g.lineTo(-acornR(y), y); }
     g.fill();
   });
-  out.cupShadow = sil(out.cupFrame.w, out.cupFrame.h, out.cupFrame.ox, out.cupFrame.oy, (g: any) => {
+  const cupShadow = sil(cupFrame.w, cupFrame.h, cupFrame.ox, cupFrame.oy, (g) => {
     g.fillRect(-CANOPY.r, -CANOPY.h, 2 * CANOPY.r, CANOPY.h);
     g.beginPath(); g.ellipse(0, 0, CANOPY.r, ELEVATION * CANOPY.r, 0, 0, Math.PI * 2); g.fill();
   });
-  out.shadowScale = sd;
 
   // ---- the scallop on the wall, at a quarter of the light canvas's resolution
   const q = 0.3;
@@ -1066,14 +1200,19 @@ function bake(o: any, lay: any, dpr: any, mat: any) {
     }
   }
   pctx.putImageData(img, 0, 0);
-  out.pool = { c: pool, w: 2 * reach * S, h: 2 * reach * S, ox: reach * S, oy: reach * S };
-  out.bulbCentre = bc;
-  out.warmRgb = blackbody(o.warmth);
-  return out;
+  return {
+    mat, dpr, S, frame, inside, pod: podSprite, insideOn,
+    bulb: bulbCold, bulbSheen, glassPath, body: bodyCanvas, sheen: sheenCanvas, shellPath, lipPath,
+    glowFrame, glow, cup: cupCanvas, cupFrame, acorn: acornCanvas, acornFrame,
+    lampShadow, acornShadow, cupShadow,
+    pool: { c: pool, w: 2 * reach * S, h: 2 * reach * S, ox: reach * S, oy: reach * S },
+    bulbCentre: bc,
+    warmRgb: blackbody(o.warmth),
+  };
 }
 
 /** The E27 cap's shadow on the neck of the glass (bare holder). */
-function drawThreadsShadow(g: any, fr: any, top: any) {
+function drawThreadsShadow(g: CanvasRenderingContext2D, fr: Frame, top: number) {
   withFrame(g, fr);
   const grad = g.createLinearGradient(0, top, 0, top + 0.01);
   grad.addColorStop(0, 'rgba(0, 0, 0, 0.35)');
@@ -1090,7 +1229,7 @@ function drawThreadsShadow(g: any, fr: any, top: any) {
  * lead-in wires, a support wire and the coil strung between the leads. The
  * coil is a helix seen a little from the side, so its turns lean.
  */
-function mountPaths(bc: any) {
+function mountPaths(bc: number) {
   const pressY = bc - 0.013;
   const fy = bc - 0.0045;
   const fx = 0.0085;
@@ -1118,7 +1257,7 @@ function mountPaths(bc: any) {
 const BLOOM = 0.075;
 
 /** Cold clear bulb: the stem in glass, the wires and the coil in bright metal that the room lamp catches on one side. */
-function drawColdMount(g: any, fr: any, top: any, bc: any, L: any) {
+function drawColdMount(g: CanvasRenderingContext2D, fr: Frame, top: number, bc: number, L: Vec) {
   withFrame(g, fr);
   const { pressY, coil, leads } = mountPaths(bc);
   const h = Math.hypot(L[0], L[1]) || 1;
@@ -1172,7 +1311,7 @@ function drawColdMount(g: any, fr: any, top: any, bc: any, L: any) {
  * The light a lit bulb puts round itself, drawn under whatever is already on
  * the sprite: a wide, soft bloom that spills past the glass onto the enamel.
  */
-function drawBloom(g: any, fr: any, bc: any, fy: any, col: any, gl: any, a0: any) {
+function drawBloom(g: CanvasRenderingContext2D, fr: Frame, bc: number, fy: number, col: Vec, gl: number, a0: number) {
   withFrame(g, fr);
   g.globalCompositeOperation = 'destination-over';
   const R = BLOOM - 0.005;
@@ -1191,7 +1330,7 @@ function drawBloom(g: any, fr: any, bc: any, fy: any, col: any, gl: any, a0: any
  * the leads it lights, the whole envelope full of warm light with a brighter
  * limb where it piped to the edge, and the bloom round it.
  */
-function drawHotMount(g: any, fr: any, top: any, bc: any, col: any, gl: any) {
+function drawHotMount(g: CanvasRenderingContext2D, fr: Frame, top: number, bc: number, col: Vec, gl: number) {
   withFrame(g, fr);
   const { fy, coil, leads } = mountPaths(bc);
   const white = mixRgb(col, HOT, 0.75);
@@ -1242,7 +1381,7 @@ function drawHotMount(g: any, fr: any, top: any, bc: any, col: any, gl: any) {
 }
 
 /** The bare holder's switch pod hangs on a short turned arm. */
-function drawPodArm(g: any, st: any, mat: any) {
+function drawPodArm(g: CanvasRenderingContext2D, st: Style, mat: Material) {
   const m = hexRgb(mat.metal);
   const y = 0.022;
   const grad = g.createLinearGradient(0, y - 0.0035, 0, y + 0.0035);
@@ -1254,7 +1393,7 @@ function drawPodArm(g: any, st: any, mat: any) {
 }
 
 /** The shade's rolled lip: a catch-light along its front edge, a hairline of shadow under it. */
-function drawLip(g: any, st: any, mat: any) {
+function drawLip(g: CanvasRenderingContext2D, st: Style, mat: Material) {
   const R = st.R;
   const lit = mat.lip;
   g.lineWidth = 0.0012;
@@ -1267,7 +1406,21 @@ function drawLip(g: any, st: any, mat: any) {
 
 // ================================================================ the object
 
-const DEFAULTS = Object.freeze({
+/** The lamp's settings, once normalised. */
+interface Options {
+  on: boolean;
+  shade: string;
+  bulb: string;
+  finish: string;
+  warmth: number;
+  cord: number;
+  light: number;
+  label: string;
+  target: string | HTMLElement | null;
+  sound: boolean;
+}
+
+const DEFAULTS: Readonly<Options> = Object.freeze({
   on: true,
   shade: 'dome',
   bulb: 'clear',
@@ -1280,8 +1433,8 @@ const DEFAULTS = Object.freeze({
   sound: false,
 });
 
-function normalise(opts: any, previous?: any) {
-  const o: any = { ...DEFAULTS, ...previous, ...opts };
+function normalise(opts: Partial<Options>, previous?: Options): Options {
+  const o: Options = { ...DEFAULTS, ...previous, ...opts };
   o.on = o.on !== false;
   if (!STYLES[o.shade]) o.shade = 'dome';
   if (!BULBS.includes(o.bulb)) o.bulb = 'clear';
@@ -1294,55 +1447,95 @@ function normalise(opts: any, previous?: any) {
   return o;
 }
 
-const STRUCTURE = ['shade', 'bulb', 'finish', 'warmth', 'cord', 'light'];
+const STRUCTURE: readonly (keyof Options)[] = ['shade', 'bulb', 'finish', 'warmth', 'cord', 'light'];
 const KEY = 'tui-finish';
 
+/** The listeners the object registers, kept so destroy() can remove the same ones. */
+interface Handlers {
+  down: (e: PointerEvent) => void;
+  move: (e: PointerEvent) => void;
+  up: (e: PointerEvent) => void;
+  click: (e: MouseEvent) => void;
+  key: (e: KeyboardEvent) => void;
+  motion: (e: MediaQueryListEvent) => void;
+  scheme: () => void;
+  visibility: () => void;
+  gesture: () => void;
+}
+
+/** A pointer drag on the cord: which pointer, which node, and the offset from the node to the pointer. */
+interface Drag {
+  id: number;
+  node: number;
+  dx: number;
+  dy: number;
+  x0: number;
+  y0: number;
+}
+
+/** A programmed pull (a click or a key): when it began (ms, -1 until the first frame) and where the acorn was. */
+interface PullRun {
+  t0: number;
+  x: number;
+  y: number;
+}
+
+/** What the loop last drew, so the shadows redraw only when something moved. */
+interface Drawn {
+  theta?: number;
+  ax?: number;
+  ay?: number;
+  glow?: number;
+}
+
+type AudioWindow = typeof globalThis & { webkitAudioContext?: typeof AudioContext };
+
 class PullCord {
-  host: any;
-  o: any;
-  mq: any;
-  reduced: any;
-  dark: any;
-  cvShadow: any;
-  cvLight: any;
-  cvLamp: any;
-  cvGlow: any;
-  grip: any;
-  root: any;
-  raf: any;
-  last: any;
-  visible: any;
-  hand: any;
-  drag: any;
-  pullRun: any;
-  cache: any;
-  on: any;
-  lit: any;
-  target: any;
-  T: any;
-  ro: any;
-  io: any;
-  rig: any;
-  finishObs: any;
-  targetObs: any;
-  audio: any;
-  lay: any;
-  W: any;
-  H: any;
-  dpr: any;
-  layKey: any;
-  ld: any;
-  mask: any;
-  downAt: any;
-  suppress: any;
-  inFrame: any;
-  glowShown: any;
-  ring: any;
-  listening: any;
-  noise: any;
-  drawn: any;
-  sprites: any;
-  constructor(host: any, opts = {}) {
+  host: HTMLElement;
+  o: Options;
+  mq: MediaQueryList | null;
+  reduced: boolean;
+  dark: MediaQueryList | null;
+  cvShadow: HTMLCanvasElement;
+  cvLight: HTMLCanvasElement;
+  cvLamp: HTMLCanvasElement;
+  cvGlow: HTMLCanvasElement;
+  grip: HTMLSpanElement;
+  root: HTMLDivElement;
+  raf = 0;
+  last = 0;
+  visible = false;
+  hand: Hand | null = null;
+  drag: Drag | null = null;
+  pullRun: PullRun | null = null;
+  cache = new Map<string, Sprites>();
+  on: Handlers;
+  lit: boolean;
+  target: HTMLElement | null = null;
+  T: number;
+  ro: ResizeObserver;
+  io: IntersectionObserver;
+  rig: Rig | null = null;
+  finishObs: MutationObserver | null = null;
+  targetObs: MutationObserver | null = null;
+  audio: AudioContext | null = null;
+  lay: Layout | null = null;
+  W = 0;
+  H = 0;
+  dpr = 1;
+  layKey = '';
+  ld = 1;
+  mask: HTMLCanvasElement | null = null;
+  downAt: { x: number; y: number; t: number; moved: boolean } | null = null;
+  suppress = false;
+  inFrame = false;
+  glowShown = false;
+  ring = 0;
+  listening = false;
+  noise: AudioBuffer | null = null;
+  drawn: Drawn = {};
+  sprites: Sprites | null = null;
+  constructor(host: HTMLElement, opts: Partial<Options> = {}) {
     if (!host) throw new Error('PullCord needs a host element');
     this.host = host;
     this.o = normalise(opts);
@@ -1356,7 +1549,7 @@ class PullCord {
     root.dataset.state = 'asleep';
     root.setAttribute('role', 'switch');
     root.tabIndex = 0;
-    const layer = (cls: any) => { const c = document.createElement('canvas'); c.className = cls; c.setAttribute('aria-hidden', 'true'); return c; };
+    const layer = (cls: string) => { const c = document.createElement('canvas'); c.className = cls; c.setAttribute('aria-hidden', 'true'); return c; };
     this.cvShadow = layer('pc-shadow');
     this.cvLight = layer('pc-light');
     this.cvLamp = layer('pc-lamp');
@@ -1378,12 +1571,12 @@ class PullCord {
     this.drawn = {};
 
     this.on = {
-      down: (e: any) => this.#down(e),
-      move: (e: any) => this.#move(e),
-      up: (e: any) => this.#up(e),
-      click: (e: any) => this.#click(e),
-      key: (e: any) => this.#key(e),
-      motion: (e: any) => { this.reduced = e.matches; this.#rest(); this.#draw(true); this.#wake(); },
+      down: (e: PointerEvent) => this.#down(e),
+      move: (e: PointerEvent) => this.#move(e),
+      up: (e: PointerEvent) => this.#up(e),
+      click: (e: MouseEvent) => this.#click(e),
+      key: (e: KeyboardEvent) => this.#key(e),
+      motion: (e: MediaQueryListEvent) => { this.reduced = e.matches; this.#rest(); this.#draw(true); this.#wake(); },
       scheme: () => { this.#followFinish(); this.#followSystem(); },
       visibility: () => { if (document.hidden) this.#sleep(); else this.#wake(); },
       gesture: () => this.#armAudio(),
@@ -1435,7 +1628,7 @@ class PullCord {
   toggle() { return this.pull(); }
 
   /** Set the lamp without a pull (no `change` event). `instant` skips the filament's warm-up. */
-  set(on: any, { instant = false } = {}) {
+  set(on: boolean, { instant = false } = {}) {
     const next = !!on;
     if (next !== this.lit) {
       this.lit = next;
@@ -1447,7 +1640,7 @@ class PullCord {
     return this;
   }
 
-  update(opts: any = {}) {
+  update(opts: Partial<Options> = {}) {
     const prev = this.o;
     this.o = normalise(opts, this.o);
     this.#aria();
@@ -1498,9 +1691,9 @@ class PullCord {
     if (this.o.finish === 'theme') return themeMaterial(this.host, isDark(this.host, this.dark));
     if (this.o.finish !== 'auto') return MATERIALS[this.o.finish];
     const s = getComputedStyle(this.host);
-    const v = (k: any) => s.getPropertyValue(`--tui-obj-${k}`).trim();
+    const v = (k: string) => s.getPropertyValue(`--tui-obj-${k}`).trim();
     if (v('frame')) return materialFrom(hex(v('frame')), hex(v('edge') || v('frame')), parseFloat(v('shadow')) || 0.34, v('matte') === '1', clamp(parseFloat(v('glow')) || 0, 0, 1));
-    const t = this.host.closest?.('[data-tone="light"], [data-tone="dark"]')?.dataset.tone;
+    const t = this.host.closest<HTMLElement>('[data-tone="light"], [data-tone="dark"]')?.dataset.tone;
     return (t ?? (isDark(this.host, this.dark) ? 'dark' : 'light')) === 'dark' ? MATERIALS.graphite : MATERIALS.aluminium;
   }
 
@@ -1522,7 +1715,7 @@ class PullCord {
     this.targetObs?.disconnect();
     this.targetObs = null;
     const t = this.o.target;
-    this.target = typeof t === 'string' ? document.querySelector(t) : t instanceof Element ? t : null;
+    this.target = typeof t === 'string' ? document.querySelector<HTMLElement>(t) : t instanceof HTMLElement ? t : null;
     if (!this.target) return;
     this.targetObs = new MutationObserver(() => {
       const on = this.#targetOn();
@@ -1533,6 +1726,7 @@ class PullCord {
 
   /** On is aluminium (lights on), off is graphite. With nothing set, the visitor's choice, then their system. */
   #targetOn() {
+    if (!this.target) return false;
     const f = this.target.dataset.finish;
     if (f === 'aluminium' || f === 'graphite') return f === 'aluminium';
     let stored = null;
@@ -1541,7 +1735,8 @@ class PullCord {
     return !this.dark?.matches;
   }
 
-  #applyTarget(remember: any) {
+  #applyTarget(remember: boolean) {
+    if (!this.target) return;
     const f = this.lit ? 'aluminium' : 'graphite';
     if (this.target.dataset.finish !== f) this.target.dataset.finish = f;
     if (remember && this.target === document.documentElement) try { localStorage.setItem(KEY, f); } catch { /* the choice lasts the page */ }
@@ -1561,7 +1756,7 @@ class PullCord {
     this.root.dataset.on = String(this.lit);
   }
 
-  #toggle(user: any) {
+  #toggle(user: boolean) {
     this.lit = !this.lit;
     this.#aria();
     if (this.target) this.#applyTarget(user);
@@ -1595,7 +1790,8 @@ class PullCord {
     }
     const ld = Math.max(0.5, dpr / 2);
     this.ld = ld;
-    for (const [cv, d] of [[this.cvLamp, dpr], [this.cvGlow, dpr], [this.cvShadow, ld], [this.cvLight, ld]]) {
+    const layers: [HTMLCanvasElement, number][] = [[this.cvLamp, dpr], [this.cvGlow, dpr], [this.cvShadow, ld], [this.cvLight, ld]];
+    for (const [cv, d] of layers) {
       const w = Math.max(1, Math.round(W * d));
       const h = Math.max(1, Math.round(H * d));
       if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
@@ -1607,10 +1803,15 @@ class PullCord {
   }
 
   #sprites() {
+    const lay = this.#layout();
     const mat = this.#material();
-    const key = `${mat.key}|${this.o.shade}|${this.o.bulb}|${this.o.warmth}|${this.o.light}|${this.lay.S.toFixed(3)}|${this.dpr}`;
-    if (!this.cache.has(key)) this.cache.set(key, bake(this.o, this.lay, this.dpr, mat));
-    this.sprites = this.cache.get(key);
+    const key = `${mat.key}|${this.o.shade}|${this.o.bulb}|${this.o.warmth}|${this.o.light}|${lay.S.toFixed(3)}|${this.dpr}`;
+    let sprites = this.cache.get(key);
+    if (!sprites) {
+      sprites = bake(this.o, lay, this.dpr, mat);
+      this.cache.set(key, sprites);
+    }
+    this.sprites = sprites;
   }
 
   /** The light on the wall dies out before the edge of the box, whatever its shape: it is the object's, not the page's. */
@@ -1645,24 +1846,43 @@ class PullCord {
 
   // ---------------------------------------------------------------- input
 
-  #local(e: any) {
+  /** The layout, which exists once the box has a size. */
+  #layout(): Layout {
+    if (!this.lay) throw new Error('PullCord has not been laid out');
+    return this.lay;
+  }
+
+  /** The rig, which exists once the box has a size. */
+  #rigOf(): Rig {
+    if (!this.rig) throw new Error('PullCord has no rig yet');
+    return this.rig;
+  }
+
+  #local(e: MouseEvent) {
     const r = this.root.getBoundingClientRect();
     return { x: e.clientX - r.left, y: e.clientY - r.top };
   }
 
-  #world(p: any) { return [(p.x - this.lay.axisX) / this.lay.S, (p.y - this.lay.pivotY) / this.lay.S]; }
+  #world(p: { x: number; y: number }): [number, number] {
+    const lay = this.#layout();
+    return [(p.x - lay.axisX) / lay.S, (p.y - lay.pivotY) / lay.S];
+  }
 
-  #px(x: any, y: any) { return [this.lay.axisX + x * this.lay.S, this.lay.pivotY + y * this.lay.S]; }
+  #px(x: number, y: number): [number, number] {
+    const lay = this.#layout();
+    return [lay.axisX + x * lay.S, lay.pivotY + y * lay.S];
+  }
 
   /** The cord node under the pointer (the acorn first), or 0. */
-  #nearest(p: any, touch: any) {
-    const r = this.rig;
+  #nearest(p: { x: number; y: number }, touch: boolean) {
+    const r = this.#rigOf();
+    const lay = this.#layout();
     const [axp, ayp] = this.#px(r.x[r.N], r.y[r.N] + ACORN.len * 0.45);
-    const reach = Math.max(22, ACORN.len * 0.6 * this.lay.S);
+    const reach = Math.max(22, ACORN.len * 0.6 * lay.S);
     if (Math.hypot(p.x - axp, p.y - ayp) <= reach) return r.N;
     if (touch) return 0;
     let best = 0;
-    let bd = Math.max(10, 0.012 * this.lay.S);
+    let bd = Math.max(10, 0.012 * lay.S);
     for (let i = 2; i < r.N; i += 1) {
       const [x, y] = this.#px(r.x[i], r.y[i]);
       const d = Math.hypot(p.x - x, p.y - y);
@@ -1671,37 +1891,38 @@ class PullCord {
     return best;
   }
 
-  #down(e: any) {
+  #down(e: PointerEvent) {
     if (e.button !== 0) return;
     const p = this.#local(e);
     this.downAt = { x: p.x, y: p.y, t: performance.now(), moved: false };
-    if (this.reduced || !this.rig || this.pullRun) return;
+    const rig = this.rig;
+    if (this.reduced || !rig || this.pullRun) return;
     const j = this.#nearest(p, e.pointerType === 'touch' && e.target !== this.grip);
     if (!j) return;
     const [wx, wy] = this.#world(p);
-    this.drag = { id: e.pointerId, node: j, dx: this.rig.x[j] - wx, dy: this.rig.y[j] - wy, x0: this.rig.x[j], y0: this.rig.y[j] };
-    this.hand = { node: j, x: this.rig.x[j], y: this.rig.y[j] };
+    this.drag = { id: e.pointerId, node: j, dx: rig.x[j] - wx, dy: rig.y[j] - wy, x0: rig.x[j], y0: rig.y[j] };
+    this.hand = { node: j, x: rig.x[j], y: rig.y[j] };
     try { this.root.setPointerCapture(e.pointerId); } catch { /* synthetic */ }
     this.root.classList.add('pc-held');
     this.#armAudioIfWanted();
     this.#wake(true);
   }
 
-  #move(e: any) {
+  #move(e: PointerEvent) {
     if (this.downAt && !this.downAt.moved) {
       const p = this.#local(e);
       if (Math.hypot(p.x - this.downAt.x, p.y - this.downAt.y) > 2) this.downAt.moved = true;
     }
-    if (!this.drag || e.pointerId !== this.drag.id) return;
+    if (!this.drag || !this.hand || e.pointerId !== this.drag.id) return;
     const [wx, wy] = this.#world(this.#local(e));
-    const lp = this.lay.Lp;
+    const lp = this.#layout().Lp;
     // A hand cannot pull the cord through the ceiling or out of the room.
     this.hand.x = clamp(wx + this.drag.dx, this.drag.x0 - 0.55 * lp, this.drag.x0 + 0.55 * lp);
     this.hand.y = clamp(wy + this.drag.dy, this.drag.y0 - 0.6 * lp, this.drag.y0 + PULL_DEPTH + 0.03);
     this.#wake(true);
   }
 
-  #up(e: any) {
+  #up(e: PointerEvent) {
     if (this.drag && e.pointerId === this.drag.id) {
       this.drag = null;
       this.hand = null;
@@ -1712,13 +1933,13 @@ class PullCord {
     }
   }
 
-  #click(e: any) {
+  #click(e: MouseEvent) {
     if (this.suppress) { this.suppress = false; e.preventDefault(); return; }
     this.#armAudioIfWanted();
     this.pull();
   }
 
-  #key(e: any) {
+  #key(e: KeyboardEvent) {
     if (e.key !== ' ' && e.key !== 'Enter') return;
     e.preventDefault();
     if (e.repeat) return;
@@ -1728,12 +1949,14 @@ class PullCord {
 
   // ---------------------------------------------------------------- the loop
 
-  #frame = (t: any) => {
+  #frame = (t: number) => {
     this.raf = 0;
+    const r = this.rig;
+    const lay = this.lay;
+    if (!r || !lay) return;
     this.inFrame = true;
     const dt = this.last ? Math.min((t - this.last) / 1000, 1 / 30) : 1 / 60;
     this.last = t;
-    const r = this.rig;
     let hand = this.hand;
     if (this.pullRun) {
       const run = this.pullRun;
@@ -1751,7 +1974,7 @@ class PullCord {
     const want = this.lit ? this.o.warmth : FILAMENT.room;
     this.T = stepFilament(this.T, this.lit, dt, this.o.warmth);
     this.#draw();
-    const eps = (0.04 * 60) / this.lay.S; // a twenty-fifth of a pixel a frame
+    const eps = (0.04 * 60) / lay.S; // a twenty-fifth of a pixel a frame
     const still = !hand && !this.pullRun && !this.drag && rigSettled(r, eps);
     // Settled: lit, within 3 K of its warmth; dark, below the Draper point, where it
     // no longer glows (radiating T⁴ away, the last few hundred kelvin take minutes).
@@ -1788,8 +2011,9 @@ class PullCord {
   #draw(all = false) {
     const sp = this.sprites;
     const r = this.rig;
-    if (!sp || !r) return;
-    const S = this.lay.S;
+    const lay = this.lay;
+    if (!sp || !r || !lay) return;
+    const S = lay.S;
     const d = this.dpr;
     const st = STYLES[this.o.shade];
     const glow = this.reduced ? (this.lit ? 1 : 0) : glowOf(this.T, this.o.warmth);
@@ -1800,7 +2024,7 @@ class PullCord {
     const boost = clamp(26 / (ACORN.len * S), 1, 2.4); // small lamps draw their cord and acorn a little heavier
 
     // The cord as a smooth path, in CSS px.
-    const pts: any = [];
+    const pts: [number, number][] = [];
     for (let i = 0; i <= r.N; i += 1) pts.push(this.#px(r.x[i], r.y[i]));
     const cordPath = (ox = 0, oy = 0) => {
       const p = new Path2D();
@@ -1835,7 +2059,7 @@ class PullCord {
       // A thin cord's shadow spreads over the blur: as wide as the blur, as dark as the cord is thick.
       // The same blur as the lamp's own shadow; a 3 mm cord under a soft room
       // light leaves little more than a smudge, and that is what it gets.
-      const soft = (path: any, w: any) => {
+      const soft = (path: Path2D, w: number) => {
         g.save();
         g.filter = `blur(${(blur * 0.45 * ld).toFixed(1)}px)`;
         g.lineCap = 'round';
@@ -1881,7 +2105,7 @@ class PullCord {
         lg.globalAlpha = 1;
         lg.setTransform(1, 0, 0, 1, 0, 0);
         lg.globalCompositeOperation = 'destination-in';
-        lg.drawImage(this.mask, 0, 0);
+        if (this.mask) lg.drawImage(this.mask, 0, 0);
         lg.globalCompositeOperation = 'source-over';
       }
     }
@@ -1899,12 +2123,12 @@ class PullCord {
     const f = sp.frame;
     const turn = () => { g.setTransform(d, 0, 0, d, 0, 0); g.translate(topX, topY); g.rotate(-theta); };
     const still = () => { g.setTransform(d, 0, 0, d, 0, 0); g.translate(topX, topY); };
-    const blit = (c: any) => g.drawImage(c, -f.ox, -f.oy, f.w, f.h);
+    const blit = (c: HTMLCanvasElement) => g.drawImage(c, -f.ox, -f.oy, f.w, f.h);
     // Clip to a turned outline (paths are in metres), then draw a layer that does not turn.
-    const clipTurned = (path: any) => { turn(); g.scale(S, S); g.clip(path); };
+    const clipTurned = (path: Path2D) => { turn(); g.scale(S, S); g.clip(path); };
 
     turn();
-    if (sp.inside) {
+    if (sp.inside && sp.insideOn && sp.pod) {
       blit(sp.inside);
       if (glow > 0.002) { g.globalCompositeOperation = 'lighter'; g.globalAlpha = glow; blit(sp.insideOn); g.globalAlpha = 1; g.globalCompositeOperation = 'source-over'; }
       blit(sp.pod);
@@ -1917,7 +2141,7 @@ class PullCord {
     g.restore();
     turn();
     blit(sp.body);
-    if (sp.sheen) {
+    if (sp.sheen && sp.shellPath) {
       g.save();
       clipTurned(sp.shellPath);
       still();
@@ -2001,10 +2225,10 @@ class PullCord {
   }
 
   /** Did anything the shadow or the wall light shows move by a tenth of a pixel? */
-  #changed(theta: any, last: any, glow: any) {
+  #changed(theta: number, last: [number, number], glow: number) {
     const p = this.drawn;
-    const S = this.lay.S;
-    const moved = p.theta === undefined || Math.abs(theta - p.theta) * S * 0.6 > 0.1 || Math.hypot(last[0] - p.ax, last[1] - p.ay) > 0.1 || Math.abs(glow - p.glow) > 0.002;
+    const S = this.#layout().S;
+    const moved = p.theta === undefined || Math.abs(theta - p.theta) * S * 0.6 > 0.1 || Math.hypot(last[0] - (p.ax ?? 0), last[1] - (p.ay ?? 0)) > 0.1 || Math.abs(glow - (p.glow ?? 0)) > 0.002;
     if (moved) { p.theta = theta; p.ax = last[0]; p.ay = last[1]; p.glow = glow; }
     return moved;
   }
@@ -2015,7 +2239,7 @@ class PullCord {
    * lamp on the side facing it, and - when the bulb is on - its warm light on
    * the side facing the bulb.
    */
-  #cable(g: any, pts: any, w: any, mat: any, slide: any, warm?: any, path?: any) {
+  #cable(g: CanvasRenderingContext2D, pts: number[][], w: number, mat: Material, slide: number, warm?: { x: number; y: number; glow: number; rgb: Vec } | null, path?: Path2D) {
     let p = path;
     if (!p) { p = new Path2D(); p.moveTo(pts[0][0], pts[0][1]); for (let i = 1; i < pts.length; i += 1) p.lineTo(pts[i][0], pts[i][1]); }
     const { lx, ly } = lampOf(this.o.light);
@@ -2047,7 +2271,7 @@ class PullCord {
       const dx = warm.x - mid[0];
       const dy = warm.y - mid[1];
       const dist = Math.hypot(dx, dy) || 1;
-      const a = warm.glow * clamp((0.06 * this.lay.S) / dist, 0, 1) * 0.9;
+      const a = warm.glow * clamp((0.06 * this.#layout().S) / dist, 0, 1) * 0.9;
       g.save();
       g.translate((dx / dist) * w * 0.22, (dy / dist) * w * 0.22);
       g.globalCompositeOperation = 'lighter';
@@ -2079,18 +2303,19 @@ class PullCord {
   #armAudio() {
     this.#stopListening();
     try {
-      const Ctx = globalThis.AudioContext ?? (globalThis as any).webkitAudioContext;
+      const Ctx = globalThis.AudioContext ?? (globalThis as AudioWindow).webkitAudioContext;
       if (!Ctx || this.audio) return;
-      this.audio = new Ctx();
-      const len = Math.floor(this.audio.sampleRate * 0.02);
-      this.noise = this.audio.createBuffer(1, len, this.audio.sampleRate);
+      const audio = new Ctx();
+      this.audio = audio;
+      const len = Math.floor(audio.sampleRate * 0.02);
+      this.noise = audio.createBuffer(1, len, audio.sampleRate);
       const ch = this.noise.getChannelData(0);
       for (let i = 0; i < len; i += 1) ch[i] = (Math.random() * 2 - 1) * (1 - i / len) ** 6;
     } catch { /* no audio device: the switch must still switch */ }
   }
 
   /** The switch: a hard plastic snap on the pull, a softer tick as it re-arms. */
-  #sound(kind: any) {
+  #sound(kind: string) {
     if (!this.o.sound || !this.audio || this.audio.state !== 'running') return;
     try {
       const ctx = this.audio;
@@ -2160,8 +2385,8 @@ export function PullCordLamp({ on, defaultOn = true, onChange, size = "md", shad
   const lamp = useRef<PullCord | null>(null);
   const live = useRef({ on: on ?? defaultOn, onChange, target });
   live.current = { on: on ?? defaultOn, onChange, target };
-  const opts: Record<string, unknown> = { shade, bulb, finish, warmth, cord, light, label, sound };
-  for (const k of Object.keys(opts)) if (opts[k] === undefined) delete opts[k];
+  const opts: Partial<Record<keyof Options, unknown>> = { shade, bulb, finish, warmth, cord, light, label, sound };
+  for (const k of Object.keys(opts) as (keyof Options)[]) if (opts[k] === undefined) delete opts[k];
   const optsKey = JSON.stringify(opts);
 
   useEffect(() => {

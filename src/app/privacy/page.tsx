@@ -71,7 +71,7 @@ export default function PrivacyPage() {
             <h2>5. Data Retention</h2>
             <ul className="list-disc pl-6 space-y-2">
               <li>Account data: retained while your account is active.</li>
-              <li>Learning/task data: retained for the duration of your organisation's subscription.</li>
+              <li>Learning/task data: retained for the duration of your organisation&apos;s subscription.</li>
               <li>Logs: retained for up to 90 days for security and debugging.</li>
               <li>Deleted accounts: data purged within 30 days of deletion request.</li>
             </ul>
@@ -83,7 +83,7 @@ export default function PrivacyPage() {
             <ul className="list-disc pl-6 space-y-2">
               <li>Access your personal data.</li>
               <li>Rectify inaccurate data.</li>
-              <li>Erase your data ("right to be forgotten").</li>
+              <li>Erase your data (&quot;right to be forgotten&quot;).</li>
               <li>Restrict or object to processing.</li>
               <li>Data portability.</li>
             </ul>
@@ -107,7 +107,7 @@ export default function PrivacyPage() {
           </section>
 
           <section>
-            <h2>9. Children's Privacy</h2>
+            <h2>9. Children&apos;s Privacy</h2>
             <p>The Service is not directed to children under 16. We do not knowingly collect personal data from children.</p>
           </section>
 

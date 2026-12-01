@@ -186,7 +186,7 @@ export function DropdownMenuItem({
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
           if (!disabled) {
-            onClick?.(e as any);
+            e.currentTarget.click();
             context?.setIsOpen(false);
           }
         }
