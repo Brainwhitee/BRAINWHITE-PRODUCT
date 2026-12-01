@@ -54,6 +54,19 @@ describe("/api/jobs/run", () => {
     expect((await POST(req("POST", bearer("short")))).status).toBe(503);
   });
 
+  it("with an empty registry returns ok with zero processed and leaves due jobs QUEUED", async () => {
+    const org = await testDb.organisation.create({ data: { name: "R", slug: `route-empty-${Date.now()}` } });
+    try {
+      const { job } = await enqueueJob(testDb, { orgId: org.id, type: TYPE, idempotencyKey: "empty" });
+      const res = await POST(req("POST", bearer(SECRET)));
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ ok: true, claimed: 0, succeeded: 0, failed: 0, leaseLost: 0, stopped: "idle" });
+      expect(await testDb.job.findUniqueOrThrow({ where: { id: job.id } })).toMatchObject({ status: "QUEUED", attempts: 0 });
+    } finally {
+      await testDb.organisation.delete({ where: { id: org.id } });
+    }
+  });
+
   it("with the correct secret runs a due job and reports the summary", async () => {
     const org = await testDb.organisation.create({ data: { name: "R", slug: `route-ok-${Date.now()}` } });
     try {

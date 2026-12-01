@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { testDb } from "tests/setup";
+import * as jobsDomain from "@/lib/domain/jobs";
 import { claimNextJob, enqueueJob } from "@/lib/domain/jobs";
 import { JOB_FAILURE_MESSAGES, PermanentJobError, registerJobHandler, runDueJobs } from "@/lib/jobs/runner";
 
@@ -82,12 +83,50 @@ describe("runDueJobs", () => {
     expect(await reload(job.id)).toMatchObject({ status: "FAILED", attempts: 1, lastError: JOB_FAILURE_MESSAGES.permanent });
   });
 
-  it("fails a job with no registered handler terminally", async () => {
+  it("never claims a job whose type has no handler: it stays QUEUED untouched", async () => {
     const org = await makeOrg();
     const type = uniqueType();
     const job = await enqueue(org.id, type, "k1", 5);
-    expect(await run(type)).toMatchObject({ claimed: 1, failed: 1 });
-    expect(await reload(job.id)).toMatchObject({ status: "FAILED", attempts: 1, lastError: expect.stringContaining("No handler registered") });
+    const before = await reload(job.id);
+    expect(await run(type)).toMatchObject({ claimed: 0, succeeded: 0, failed: 0, stopped: "idle" });
+    expect(await reload(job.id)).toEqual(before);
+  });
+
+  it("claims only registered types when types is omitted, and claims nothing when none are registered", async () => {
+    const org = await makeOrg();
+    const known = uniqueType();
+    const unknown = uniqueType();
+    const knownJob = await enqueue(org.id, known, "k1");
+    const unknownJob = await enqueue(org.id, unknown, "k2");
+    registerJobHandler(known, async () => {});
+    // Other test files may hold due jobs of other types; this file only asserts on its own rows.
+    const summary = await runDueJobs({ budgetMs: 60_000, maxJobs: 50 });
+    expect(summary.failed).toBe(0);
+    expect(await reload(knownJob.id)).toMatchObject({ status: "SUCCEEDED" });
+    expect(await reload(unknownJob.id)).toMatchObject({ status: "QUEUED", attempts: 0, lastError: null });
+  });
+
+  it("returns an empty summary and touches nothing for an empty registry", async () => {
+    vi.resetModules();
+    const fresh = await import("@/lib/jobs/runner");
+    const org = await makeOrg();
+    const job = await enqueue(org.id, uniqueType(), "k1");
+    expect(await fresh.runDueJobs({ budgetMs: 60_000, maxJobs: 50 })).toEqual({ claimed: 0, succeeded: 0, failed: 0, leaseLost: 0, stopped: "idle" });
+    expect(await reload(job.id)).toMatchObject({ status: "QUEUED", attempts: 0 });
+  });
+
+  it("returns the partial summary when recording a result fails, leaving the job RUNNING", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const org = await makeOrg();
+    const type = uniqueType();
+    const first = await enqueue(org.id, type, "k1");
+    registerJobHandler(type, async () => {});
+    const spy = vi.spyOn(jobsDomain, "completeJob").mockRejectedValueOnce(Object.assign(new Error("db down postgres://u:pw@h/d"), { name: "PrismaClientKnownRequestError" }));
+    const summary = await run(type);
+    expect(summary).toMatchObject({ claimed: 1, succeeded: 0, failed: 1 });
+    expect(await reload(first.id)).toMatchObject({ status: "RUNNING", attempts: 1 });
+    expect(JSON.stringify(vi.mocked(console.error).mock.calls)).not.toContain("postgres://");
+    spy.mockRestore();
   });
 
   it("takes over a job whose lease expired mid-run (crashed runner) and completes it", async () => {
