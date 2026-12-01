@@ -284,9 +284,7 @@ export function ChatbotInterface({
             >
               {!isUser && (
                 <Avatar className="h-8 w-8 rounded-xl bg-white text-black flex-shrink-0 shadow-sm">
-                  <AvatarFallback className="bg-white text-black text-xs font-mono font-bold">
-                    BW
-                  </AvatarFallback>
+                  <AvatarImage src="/brand/brainwhite-mark-dark.png" alt="Brainwhite" className="object-contain p-1" />
                 </Avatar>
               )}
 
@@ -419,9 +417,7 @@ export function ChatbotInterface({
         {isLoading && (
           <div className="flex gap-3 sm:gap-4 items-start">
             <Avatar className="h-8 w-8 rounded-xl bg-white text-black flex-shrink-0">
-              <AvatarFallback className="bg-white text-black text-xs font-mono font-bold">
-                BW
-              </AvatarFallback>
+              <AvatarImage src="/brand/brainwhite-mark-dark.png" alt="Brainwhite" className="object-contain p-1" />
             </Avatar>
             <div className="bg-[#0a0a0a] border border-white/15 rounded-2xl p-4 shadow-sm flex items-center gap-3">
               <div className="flex gap-1.5">
