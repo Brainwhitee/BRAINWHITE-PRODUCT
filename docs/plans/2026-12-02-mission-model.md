@@ -58,13 +58,17 @@ Invariants (domain enforced, tested):
 4. Publish (PR3) requires: repo exists, mentor active and in org, at least one required criterion, a task title and description, a non-null `lastSyncedSha` on the repository.
 5. Revising a PUBLISHED mission (PR3) creates a new DRAFT row with `version = max + 1` in the same lineage, copying task and criteria. Publishing it archives the previous PUBLISHED version of that lineage in the same transaction. Archived versions stay readable, which is what a learner pinned to them needs.
 
+Version bump semantics (as built in PR3): the integer is assigned when a draft row is created (1 for a new mission, highest + 1 for a revision), not at publish. A concurrent second revision loses on `@@unique([lineageId, version])` or on the "a draft already exists" check, so there is never a duplicate version number or two open drafts. Publishing a draft publishes exactly the version number it already has. Domain functions: `publishMission`, `archiveMission`, `reviseMission`, `listVersions`; the server action `missionLifecycle` writes the audit entries `mission.published` (target `id:vN:sha`), `mission.archived`, `mission.revised`.
+
 Status model note: the brief asks for exactly DRAFT, PUBLISHED, ARCHIVED, so a superseded version is ARCHIVED. "Not assignable" is the meaning of ARCHIVED, readable history is kept.
 
 ## Migration
 
 Additive only: two `CREATE TABLE`, indexes, foreign keys. No existing table is altered in the database (Prisma back-relations add no columns). Rollback: drop the two tables (no other table references them). Applied only to the local test database in this work; production application is a founder step.
 
-Repository FK is `ON DELETE CASCADE` like every other repository-owned table, so disconnecting a repository removes its missions. This must change to RESTRICT once assignments pin mission versions; noted as a follow-up.
+Repository FK is `ON DELETE RESTRICT` (unlike other repository-owned tables), so a repository that has any mission cannot be deleted and published versions cannot disappear under learners. `disconnectRepository` (`src/lib/domain/repo-disconnect.ts`) checks first and shows a clear message on the repository page; the foreign key is the backstop for a race. Deleting a whole organisation still works (tested).
+
+Publish safety (security review): `publishMission` validates a snapshot of the draft, then flips the status with `updatedAt` in the `updateMany` guard. Any draft edit bumps `updatedAt`, so an edit that lands between validation and the flip makes the flip match nothing and the publish returns a conflict. Audit entries for publish, archive and revise are written inside the same transaction as the change, so a published mission always has its audit row.
 
 ## Permissions (rbac.ts)
 
