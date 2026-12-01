@@ -8,6 +8,7 @@ import { can } from "@/lib/rbac";
 import { audit } from "@/lib/audit";
 import { setTaskStatus, processGithubEvent } from "@/lib/domain/github";
 import { createIssueForTask, parseIssueUrl } from "@/lib/domain/issues";
+import { orgRepoOrNull, orgReviewerOrNull } from "@/lib/domain/org-refs";
 import { notify } from "@/lib/mailer";
 import type { FormState } from "../actions";
 
@@ -16,27 +17,32 @@ const DAY = 86400_000;
 export async function createTask(_: FormState, fd: FormData): Promise<FormState> {
   const me = await requirePermission("paths:manage");
   const p = z.object({
-    title: z.string().min(3), description: z.string().optional(), pathId: z.string().optional(), repoId: z.string().optional(),
+    title: z.string().min(3), description: z.string().optional(), pathId: z.string().max(64).optional(), repoId: z.string().max(64).optional(),
     deadlineDay: z.coerce.number().int().min(1).max(365), difficulty: z.enum(["EASY", "MEDIUM", "HARD"]),
-    estHours: z.coerce.number().int().min(1).max(200), acceptance: z.string().optional(), issueUrl: z.string().optional(),
-    reviewerId: z.string().optional(),
+    estHours: z.coerce.number().int().min(1).max(200), acceptance: z.string().optional(), issueUrl: z.string().max(300).optional(),
+    reviewerId: z.string().max(64).optional(),
   }).safeParse(Object.fromEntries(fd));
   if (!p.success) return { error: "Check the title, deadline day and hours" };
   const d = p.data;
   const pathId = d.pathId || null;
   if (pathId && !(await db.learningPath.findFirst({ where: { id: pathId, orgId: me.orgId } }))) return { error: "Unknown path" };
+  const repoId = d.repoId || null;
+  if (repoId && !(await orgRepoOrNull(me.orgId, repoId))) return { error: "Unknown repository" };
+  const reviewerId = d.reviewerId || null;
+  if (reviewerId && !(await orgReviewerOrNull(me.orgId, reviewerId))) return { error: "Invalid reviewer" };
+  const linked = d.issueUrl ? parseIssueUrl(d.issueUrl) : null;
+  if (d.issueUrl && !linked) return { error: "Enter a GitHub issue URL like https://github.com/owner/repo/issues/12" };
   const acceptance = (d.acceptance ?? "").split("\n").map((s) => s.trim()).filter(Boolean);
 
   let issue: { number: number | null; url: string | null } = { number: null, url: null };
-  const linked = d.issueUrl ? parseIssueUrl(d.issueUrl) : null;
-  if (linked) issue = { number: linked.number, url: d.issueUrl! };
-  else if (fd.get("createIssue") === "on") issue = await createIssueForTask(me.orgId, d.repoId || null, d.title, `${d.description ?? ""}\n\n${acceptance.map((a) => `- [ ] ${a}`).join("\n")}`);
+  if (linked) issue = { number: linked.number, url: linked.url };
+  else if (fd.get("createIssue") === "on") issue = await createIssueForTask(me.orgId, repoId, d.title, `${d.description ?? ""}\n\n${acceptance.map((a) => `- [ ] ${a}`).join("\n")}`);
 
   const task = await db.task.create({
     data: {
-      orgId: me.orgId, pathId, title: d.title, description: d.description ?? "", repoId: d.repoId || null,
+      orgId: me.orgId, pathId, title: d.title, description: d.description ?? "", repoId,
       acceptance: JSON.stringify(acceptance), deadlineDay: d.deadlineDay, difficulty: d.difficulty, estHours: d.estHours,
-      reviewerId: d.reviewerId || null, issueNumber: issue.number, issueUrl: issue.url,
+      reviewerId, issueNumber: issue.number, issueUrl: issue.url,
     },
   });
   // existing assignments of this path get the task immediately

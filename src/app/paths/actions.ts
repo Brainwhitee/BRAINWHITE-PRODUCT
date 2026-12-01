@@ -7,6 +7,7 @@ import { db } from "@/lib/db";
 import { requirePermission } from "@/lib/auth";
 import { audit } from "@/lib/audit";
 import { createAssignment } from "@/lib/domain/assign";
+import { orgMentorOrNull } from "@/lib/domain/org-refs";
 import { newToken, sha256 } from "@/lib/crypto";
 import { sendEmail } from "@/lib/mailer";
 import { ALLOWED_EXT, MAX_UPLOAD_BYTES, saveFile } from "@/lib/storage";
@@ -218,7 +219,9 @@ export async function assignPath(_: FormState, fd: FormData): Promise<FormState>
   const email = String(fd.get("email") ?? "").trim().toLowerCase();
   if (!z.string().email().safeParse(email).success) return { error: "Enter a valid email" };
   const startDate = new Date(String(fd.get("startDate") || new Date().toISOString().slice(0, 10)));
+  if (Number.isNaN(startDate.getTime())) return { error: "Invalid start date" };
   const mentorId = String(fd.get("mentorId") || "") || null;
+  if (mentorId && (mentorId.length > 64 || !(await orgMentorOrNull(me.orgId, mentorId)))) return { error: "Choose a mentor from your organisation" };
   const message = String(fd.get("message") ?? "");
 
   const user = await db.user.findFirst({ where: { email, orgId: me.orgId } });
