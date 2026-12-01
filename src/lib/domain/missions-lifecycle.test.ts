@@ -59,6 +59,53 @@ describe("publishMission", () => {
     });
   });
 
+  it("does not publish a draft that was edited after it was validated (concurrent edit)", async () => {
+    await runInTransaction(async (tx) => {
+      const s = await seedOrg(tx, "race");
+      const d = await draft(tx, s);
+      await tx.mission.update({ where: { id: d.id }, data: { updatedAt: new Date(Date.now() - 60_000) } }); // distinguishable from the edit below
+      // The edit lands right after the repository check of the publish validation, i.e. between validation and the status flip.
+      let edited = false;
+      const racing = new Proxy(tx, {
+        get(target, prop, receiver) {
+          if (prop !== "repository") return Reflect.get(target, prop, receiver);
+          return {
+            findFirst: async (args: Parameters<typeof tx.repository.findFirst>[0]) => {
+              const row = await tx.repository.findFirst(args);
+              if (!edited) {
+                edited = true;
+                await tx.mission.update({ where: { id: d.id }, data: { taskDescription: "" } }); // now invalid: empty description
+              }
+              return row;
+            },
+          };
+        },
+      }) as typeof tx;
+      const r = await publishMission(racing, s.manager, d.id);
+      expect(edited).toBe(true);
+      expect(r).toMatchObject({ ok: false, error: "conflict" });
+      expect(await tx.mission.findUniqueOrThrow({ where: { id: d.id } })).toMatchObject({ status: "DRAFT", sourceSha: null, publishedAt: null, taskDescription: "" });
+      expect(await tx.auditLog.count({ where: { orgId: s.org.id, action: "mission.published" } })).toBe(0);
+      // publishing again re-validates the edited draft and refuses it
+      expect(await publishMission(tx, s.manager, d.id)).toMatchObject({ ok: false, error: "invalid" });
+    });
+  });
+
+  it("writes the audit entry in the same transaction as the status change", async () => {
+    await runInTransaction(async (tx) => {
+      const s = await seedOrg(tx, "aud");
+      const d = await draft(tx, s);
+      await publishMission(tx, s.manager, d.id);
+      const a = await archiveMission(tx, s.manager, d.id);
+      expect(a.ok).toBe(true);
+      const rows = await tx.auditLog.findMany({ where: { orgId: s.org.id }, orderBy: { createdAt: "asc" } });
+      expect(rows.map((x) => [x.action, x.actorId, x.target])).toEqual([
+        ["mission.published", s.manager.id, `${d.id}:v1:sha-one-1111111`],
+        ["mission.archived", s.manager.id, `${d.id}:v1`],
+      ]);
+    });
+  });
+
   it("denies mentor and candidate, hides other orgs, and publishes a draft only once", async () => {
     await runInTransaction(async (tx) => {
       const a = await seedOrg(tx, "a");
@@ -129,6 +176,27 @@ describe("archiveMission", () => {
 });
 
 describe("concurrency on committed data", () => {
+  it("rolls the publish back when the audit write fails (no published mission without audit)", async () => {
+    const c = await committedPublished();
+    try {
+      const failingAudit = new Proxy(testDb, {
+        get(target, prop, receiver) {
+          if (prop !== "$transaction") return Reflect.get(target, prop, receiver);
+          return (fn: (tx: TestTransactionClient) => Promise<unknown>) =>
+            target.$transaction((tx) =>
+              fn(new Proxy(tx, { get: (x, q, r) => (q === "auditLog" ? { create: () => Promise.reject(new Error("audit store down")) } : Reflect.get(x, q, r)) })),
+            );
+        },
+      }) as typeof testDb;
+      await expect(publishMission(failingAudit, c.me, c.id)).rejects.toThrow("audit store down");
+      expect(await testDb.mission.findUniqueOrThrow({ where: { id: c.id } })).toMatchObject({ status: "DRAFT", sourceSha: null, publishedAt: null });
+      expect((await publishMission(testDb, c.me, c.id)).ok).toBe(true);
+      expect(await testDb.auditLog.count({ where: { orgId: c.org.id, action: "mission.published", target: c.id + ":v1:sha-c" } })).toBe(1);
+    } finally {
+      await testDb.organisation.delete({ where: { id: c.org.id } });
+    }
+  });
+
   async function committedPublished() {
     const k = `conc-${Date.now()}-${n++}`;
     const org = await testDb.organisation.create({ data: { name: k, slug: k } });

@@ -184,11 +184,15 @@ export async function publishMission(client: DbClient, me: MissionActor, id: str
     const { problems, sha } = await publishProblems(tx, me.orgId, m);
     if (problems.length || !sha) return fail("invalid", `Cannot publish yet. ${problems.join(". ")}.`);
     const done = await tx.mission.updateMany({
-      where: { id, orgId: me.orgId, status: "DRAFT" },
+      // updatedAt is part of the guard: every draft edit bumps it, so an edit made after the snapshot above was read
+      // (and validated) makes this match nothing and the draft is not published unvalidated.
+      where: { id, orgId: me.orgId, status: "DRAFT", updatedAt: m.updatedAt },
       data: { status: "PUBLISHED", sourceSha: sha, publishedAt: new Date(), publishedById: me.id },
     });
-    if (done.count !== 1) return fail("conflict", "This mission is no longer a draft");
+    if (done.count !== 1) return fail("conflict", "This mission was changed while it was being published. Review it and publish again");
     await tx.mission.updateMany({ where: { orgId: me.orgId, lineageId: m.lineageId, status: "PUBLISHED", id: { not: id } }, data: { status: "ARCHIVED" } });
+    // Same transaction as the status change: a published mission always has its audit entry, or nothing is published.
+    await tx.auditLog.create({ data: { orgId: me.orgId, actorId: me.id, action: "mission.published", target: `${id}:v${m.version}:${sha}` } });
     return { ok: true, value: await tx.mission.findFirstOrThrow({ where: { id, orgId: me.orgId }, include: withCriteria }) };
   });
 }
@@ -196,11 +200,14 @@ export async function publishMission(client: DbClient, me: MissionActor, id: str
 // DRAFT or PUBLISHED -> ARCHIVED (a draft is discarded this way). Content and the pinned sha are kept.
 export async function archiveMission(client: DbClient, me: MissionActor, id: string): Promise<MissionResult<MissionWithCriteria>> {
   if (!can(me.role, "missions:manage")) return fail("forbidden", "You do not have permission to manage missions");
-  const m = await client.mission.findFirst({ where: { id, orgId: me.orgId }, select: { id: true } });
-  if (!m) return fail("not_found", "Mission not found");
-  const done = await client.mission.updateMany({ where: { id, orgId: me.orgId, status: { in: ["DRAFT", "PUBLISHED"] } }, data: { status: "ARCHIVED" } });
-  if (done.count !== 1) return fail("conflict", "This mission is already archived");
-  return { ok: true, value: await client.mission.findFirstOrThrow({ where: { id, orgId: me.orgId }, include: withCriteria }) };
+  return atomically(client, async (tx): Promise<MissionResult<MissionWithCriteria>> => {
+    const m = await tx.mission.findFirst({ where: { id, orgId: me.orgId }, select: { id: true, version: true } });
+    if (!m) return fail("not_found", "Mission not found");
+    const done = await tx.mission.updateMany({ where: { id, orgId: me.orgId, status: { in: ["DRAFT", "PUBLISHED"] } }, data: { status: "ARCHIVED" } });
+    if (done.count !== 1) return fail("conflict", "This mission is already archived");
+    await tx.auditLog.create({ data: { orgId: me.orgId, actorId: me.id, action: "mission.archived", target: `${id}:v${m.version}` } });
+    return { ok: true, value: await tx.mission.findFirstOrThrow({ where: { id, orgId: me.orgId }, include: withCriteria }) };
+  });
 }
 
 // PUBLISHED -> a new DRAFT with version = highest version of the mission + 1 and the same content.
@@ -224,6 +231,7 @@ export async function reviseMission(client: DbClient, me: MissionActor, id: stri
         },
         include: withCriteria,
       });
+      await tx.auditLog.create({ data: { orgId: me.orgId, actorId: me.id, action: "mission.revised", target: `${next.id}:v${next.version}:from:${id}` } });
       return { ok: true, value: next };
     });
   } catch (e) {

@@ -55,6 +55,7 @@ export async function saveMission(_: FormState, fd: FormData): Promise<FormState
 }
 
 // Publish, archive or start a new version of a mission. One action, three explicit intents.
+// The audit entries for these are written by the domain function inside the same transaction as the change.
 export async function missionLifecycle(_: FormState, fd: FormData): Promise<FormState> {
   const me = await requirePermission("missions:manage");
   const id = text(fd, "id");
@@ -63,7 +64,6 @@ export async function missionLifecycle(_: FormState, fd: FormData): Promise<Form
   if (intent === "publish") {
     const r = await publishMission(db, me, id);
     if (!r.ok) return { error: r.message };
-    await audit(me.orgId, me.id, "mission.published", `${id}:v${r.value.version}:${r.value.sourceSha}`);
     revalidatePath("/missions");
     revalidatePath(`/missions/${id}`);
     return { success: true, message: `Published version ${r.value.version}, pinned to commit ${r.value.sourceSha?.slice(0, 7)}` };
@@ -71,7 +71,6 @@ export async function missionLifecycle(_: FormState, fd: FormData): Promise<Form
   if (intent === "archive") {
     const r = await archiveMission(db, me, id);
     if (!r.ok) return { error: r.message };
-    await audit(me.orgId, me.id, "mission.archived", `${id}:v${r.value.version}`);
     revalidatePath("/missions");
     revalidatePath(`/missions/${id}`);
     return { success: true, message: "Archived" };
@@ -79,7 +78,6 @@ export async function missionLifecycle(_: FormState, fd: FormData): Promise<Form
   if (intent === "revise") {
     const r = await reviseMission(db, me, id);
     if (!r.ok) return { error: r.message };
-    await audit(me.orgId, me.id, "mission.revised", `${r.value.id}:v${r.value.version}:from:${id}`);
     revalidatePath("/missions");
     redirect(`/missions/${r.value.id}`);
   }

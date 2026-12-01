@@ -66,7 +66,9 @@ Status model note: the brief asks for exactly DRAFT, PUBLISHED, ARCHIVED, so a s
 
 Additive only: two `CREATE TABLE`, indexes, foreign keys. No existing table is altered in the database (Prisma back-relations add no columns). Rollback: drop the two tables (no other table references them). Applied only to the local test database in this work; production application is a founder step.
 
-Repository FK is `ON DELETE CASCADE` like every other repository-owned table, so disconnecting a repository removes its missions. This must change to RESTRICT once assignments pin mission versions; noted as a follow-up.
+Repository FK is `ON DELETE RESTRICT` (unlike other repository-owned tables), so a repository that has any mission cannot be deleted and published versions cannot disappear under learners. `disconnectRepository` (`src/lib/domain/repo-disconnect.ts`) checks first and shows a clear message on the repository page; the foreign key is the backstop for a race. Deleting a whole organisation still works (tested).
+
+Publish safety (security review): `publishMission` validates a snapshot of the draft, then flips the status with `updatedAt` in the `updateMany` guard. Any draft edit bumps `updatedAt`, so an edit that lands between validation and the flip makes the flip match nothing and the publish returns a conflict. Audit entries for publish, archive and revise are written inside the same transaction as the change, so a published mission always has its audit row.
 
 ## Permissions (rbac.ts)
 
