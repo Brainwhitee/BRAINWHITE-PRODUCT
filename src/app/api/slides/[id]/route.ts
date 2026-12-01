@@ -1,51 +1,63 @@
-import { NextRequest, NextResponse } from "next/server";
-import { requireUser } from "@/lib/auth";
-import { getSlideDeck, deleteSlideDeck, updateSlideDeck } from "@/lib/domain/slides";
+import { NextResponse } from "next/server";
+import { z } from "zod";
+import { audit } from "@/lib/audit";
+import { db } from "@/lib/db";
+import { deleteSlideDeck, getSlideDeck, slideSchema, updateSlideDeck } from "@/lib/domain/slides";
+import { can } from "@/lib/rbac";
+import { authorizeSlides, parseSlidesBody, slideIdSchema } from "@/lib/slides-api";
 
-export async function GET(
-  req: NextRequest,
-  { params }: { params: Promise<{ id: string }> }
-) {
-  try {
-    const user = await requireUser();
-    const { id } = await params;
-    const deck = await getSlideDeck(id, user.orgId);
-    if (!deck) {
-      return NextResponse.json({ error: "Deck not found" }, { status: 404 });
-    }
-    return NextResponse.json({ deck });
-  } catch {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+type Ctx = { params: Promise<{ id: string }> };
+
+const updateSchema = z
+  .object({
+    title: z.string().trim().min(1).max(300).optional(),
+    description: z.string().max(2000).optional(),
+    slides: z.array(slideSchema).max(60).optional(),
+  })
+  .refine((v) => v.title !== undefined || v.description !== undefined || v.slides !== undefined);
+
+const notFound = () => NextResponse.json({ error: "Deck not found" }, { status: 404 });
+
+export async function GET(_req: Request, { params }: Ctx) {
+  const auth = await authorizeSlides("codebase:view");
+  if ("response" in auth) return auth.response;
+  const id = slideIdSchema.safeParse((await params).id);
+  if (!id.success) return notFound();
+  const deck = await getSlideDeck(id.data, auth.user.orgId);
+  return deck ? NextResponse.json({ deck }) : notFound();
 }
 
-export async function PATCH(
-  req: NextRequest,
-  { params }: { params: Promise<{ id: string }> }
-) {
-  try {
-    const user = await requireUser();
-    const { id } = await params;
-    const body = await req.json();
-    await updateSlideDeck(id, user.orgId, body);
-    return NextResponse.json({ success: true });
-  } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : "Failed to update deck";
-    return NextResponse.json({ error: msg }, { status: 500 });
-  }
+// Editing or deleting needs the deck's author or someone who manages learning paths.
+async function canModify(user: { id: string; role: string; orgId: string }, deckId: string) {
+  if (can(user.role, "paths:manage")) return true;
+  const deck = await db.slideDeck.findFirst({ where: { id: deckId, orgId: user.orgId }, select: { userId: true } });
+  return deck?.userId === user.id;
 }
 
-export async function DELETE(
-  req: NextRequest,
-  { params }: { params: Promise<{ id: string }> }
-) {
-  try {
-    const user = await requireUser();
-    const { id } = await params;
-    await deleteSlideDeck(id, user.orgId);
-    return NextResponse.json({ success: true });
-  } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : "Failed to delete deck";
-    return NextResponse.json({ error: msg }, { status: 500 });
-  }
+export async function PATCH(req: Request, { params }: Ctx) {
+  const auth = await authorizeSlides("codebase:view");
+  if ("response" in auth) return auth.response;
+  const id = slideIdSchema.safeParse((await params).id);
+  if (!id.success) return notFound();
+  const body = await parseSlidesBody(req, updateSchema);
+  if ("response" in body) return body.response;
+  if (!(await canModify(auth.user, id.data))) return notFound();
+
+  const updated = await updateSlideDeck(id.data, auth.user.orgId, body.data);
+  if (!updated) return notFound();
+  await audit(auth.user.orgId, auth.user.id, "slides.updated", id.data);
+  return NextResponse.json({ success: true });
+}
+
+export async function DELETE(_req: Request, { params }: Ctx) {
+  const auth = await authorizeSlides("codebase:view");
+  if ("response" in auth) return auth.response;
+  const id = slideIdSchema.safeParse((await params).id);
+  if (!id.success) return notFound();
+  if (!(await canModify(auth.user, id.data))) return notFound();
+
+  const deleted = await deleteSlideDeck(id.data, auth.user.orgId);
+  if (!deleted) return notFound();
+  await audit(auth.user.orgId, auth.user.id, "slides.deleted", id.data);
+  return NextResponse.json({ success: true });
 }

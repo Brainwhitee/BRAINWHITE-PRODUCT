@@ -1,41 +1,60 @@
-import { NextRequest, NextResponse } from "next/server";
-import { requireUser } from "@/lib/auth";
-import { generateSlides, getSlideDecks, type GenerateSlidesInput } from "@/lib/domain/slides";
+import { NextResponse } from "next/server";
+import { z } from "zod";
+import { isAiConfigured } from "@/lib/ai";
+import { audit } from "@/lib/audit";
+import { generateSlides, getSlideDecks, AUDIENCES, SlidesError } from "@/lib/domain/slides";
+import { rateLimitDb } from "@/lib/rate-limit";
+import { authorizeSlides, parseSlidesBody } from "@/lib/slides-api";
 
-export async function GET(req: NextRequest) {
-  try {
-    const user = await requireUser();
-    const orgId = user.orgId;
-    const decks = await getSlideDecks(orgId);
-    return NextResponse.json({ decks });
-  } catch {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
+const GENERATIONS_PER_HOUR = 20;
+
+const generateSchema = z.object({
+  topic: z.string().trim().min(3).max(200),
+  audience: z.enum(AUDIENCES).default("engineers"),
+  slideCount: z.number().int().min(3).max(15).default(7),
+  includeDiagrams: z.boolean().default(true),
+  includeCode: z.boolean().default(true),
+});
+
+export async function GET() {
+  const auth = await authorizeSlides("codebase:view");
+  if ("response" in auth) return auth.response;
+  const decks = await getSlideDecks(auth.user.orgId);
+  return NextResponse.json({ decks, aiConfigured: isAiConfigured() });
 }
 
-export async function POST(req: NextRequest) {
+export async function POST(req: Request) {
+  const auth = await authorizeSlides("codebase:view");
+  if ("response" in auth) return auth.response;
+  const { user } = auth;
+
+  const body = await parseSlidesBody(req, generateSchema);
+  if ("response" in body) return body.response;
+
+  if (!isAiConfigured()) {
+    return NextResponse.json({ error: "Slide generation is not configured. Ask an administrator to set up an AI provider." }, { status: 503 });
+  }
+
+  const limit = await rateLimitDb(`slides:user:${user.id}`, GENERATIONS_PER_HOUR, 60 * 60 * 1000);
+  if (!limit.ok) {
+    return NextResponse.json(
+      { error: "Too many slide generations. Please try again later." },
+      { status: 429, headers: { "Retry-After": String(limit.retryAfterSeconds) } }
+    );
+  }
+
   try {
-    const user = await requireUser();
-    const body: GenerateSlidesInput = await req.json();
-
-    if (!body.topic) {
-      return NextResponse.json({ error: "Topic is required" }, { status: 400 });
-    }
-
-    const input: GenerateSlidesInput = {
-      topic: body.topic,
-      audience: body.audience ?? "engineers",
-      slideCount: body.slideCount ?? 7,
-      includeDiagrams: body.includeDiagrams ?? true,
-      includeCode: body.includeCode ?? true,
-      orgId: user.orgId,
-      userId: user.id,
-    };
-
-    const deck = await generateSlides(input);
+    const deck = await generateSlides({ ...body.data, orgId: user.orgId, userId: user.id });
+    await audit(user.orgId, user.id, "slides.generated", deck.id);
     return NextResponse.json({ deck });
-  } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : "Failed to generate slides";
-    return NextResponse.json({ error: msg }, { status: 500 });
+  } catch (err) {
+    if (err instanceof SlidesError && err.reason === "not_configured") {
+      return NextResponse.json({ error: "Slide generation is not configured. Ask an administrator to set up an AI provider." }, { status: 503 });
+    }
+    if (err instanceof SlidesError) {
+      return NextResponse.json({ error: "We could not generate the slides. Nothing was saved. Please try again." }, { status: 502 });
+    }
+    console.error("[api/slides] unexpected error:", err instanceof Error ? err.message : "unknown error");
+    return NextResponse.json({ error: "Something went wrong. Please try again." }, { status: 500 });
   }
 }
