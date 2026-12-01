@@ -284,9 +284,8 @@ export function ChatbotInterface({
             >
               {!isUser && (
                 <Avatar className="h-8 w-8 rounded-xl bg-white text-black flex-shrink-0 shadow-sm">
-                  <AvatarFallback className="bg-white text-black text-xs font-mono font-bold">
-                    BW
-                  </AvatarFallback>
+                  <AvatarImage src="/brand/brainwhite-mark-dark.png" alt="Brainwhite" className="object-contain p-1" />
+                  <AvatarFallback className="bg-white" />
                 </Avatar>
               )}
 
@@ -419,9 +418,8 @@ export function ChatbotInterface({
         {isLoading && (
           <div className="flex gap-3 sm:gap-4 items-start">
             <Avatar className="h-8 w-8 rounded-xl bg-white text-black flex-shrink-0">
-              <AvatarFallback className="bg-white text-black text-xs font-mono font-bold">
-                BW
-              </AvatarFallback>
+              <AvatarImage src="/brand/brainwhite-mark-dark.png" alt="Brainwhite" className="object-contain p-1" />
+                  <AvatarFallback className="bg-white" />
             </Avatar>
             <div className="bg-[#0a0a0a] border border-white/15 rounded-2xl p-4 shadow-sm flex items-center gap-3">
               <div className="flex gap-1.5">
@@ -495,7 +493,7 @@ export function ChatbotInterface({
 
         <div className="mt-2 flex items-center justify-between text-[11px] text-white/40 font-mono px-1">
           <span>Zero hallucination policy: Every claim backed by tree-sitter AST ranges.</span>
-          <span>Press Enter ↵ to send</span>
+          <span>Press Enter â†µ to send</span>
         </div>
       </div>
 
@@ -520,7 +518,7 @@ export function ChatbotInterface({
                   </h3>
                   <p className="text-xs text-white/60 font-mono">
                     Lines {selectedCitation.start_line} - {selectedCitation.end_line}
-                    {selectedCitation.symbol && ` · ${selectedCitation.symbol}`}
+                    {selectedCitation.symbol && ` Â· ${selectedCitation.symbol}`}
                   </p>
                 </div>
               </div>
@@ -529,7 +527,7 @@ export function ChatbotInterface({
                 onClick={() => setSelectedCitation(null)}
                 className="text-white/40 hover:text-white text-sm font-bold px-2 py-1"
               >
-                ✕
+                âœ•
               </button>
             </div>
 
