@@ -17,7 +17,7 @@ const DASHBOARD_WORKSPACES = [
     features: [
       "4-Level onboarding modules with concrete line-by-line milestones",
       "Interactive AST symbol inspector & live call graph hierarchies",
-      "Hands-on sandbox tasks verified against repository test suites",
+      "Real tasks on your repository, tracked through GitHub pull requests",
       "Codebase Pair Copilot grounded strictly in your repository",
     ],
     cta: "Launch Developer Portal",
@@ -47,10 +47,10 @@ const DASHBOARD_WORKSPACES = [
     gradient: "from-emerald-500/20 via-teal-500/10 to-transparent",
     icon: FolderGit2,
     features: [
-      "1-Click multi-tenant GitHub App installation & private repo access",
+      "GitHub App installation and private repo access",
       "Automated AST architecture graphs and modular chunk extraction",
-      "Ephemeral sandbox execution with zero IP code retention",
-      "Multi-tenant role-based permissions and cryptographic audit logs",
+      "Repository checkout deleted after analysis",
+      "Role-based permissions and audit logs",
     ],
     cta: "Launch Repository Console",
   },

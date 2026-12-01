@@ -6,11 +6,11 @@ import { PricingSection } from "@/components/pricing/pricing-section";
 import { SonarGrid } from "@/components/ui/sonar-grid";
 
 export const metadata: Metadata = {
-  title: "Pricing — Transparent Plans for Modern Engineering Teams",
-  description: "Invest in developer onboarding velocity. Reduce time-to-first-PR by 75% with automated codebase knowledge graphs and 7-pillar telemetry.",
+  title: "Pricing",
+  description: "Pricing for BrainWhite is agreed with each design partner team.",
   openGraph: {
-    title: "BrainWhite Pricing — Cut Developer Ramp Time",
-    description: "Predictable pricing for engineering teams from high-growth startups to global enterprises.",
+    title: "BrainWhite Pricing",
+    description: "Pricing for BrainWhite is agreed with each design partner team.",
     url: "https://brainwhite.com/pricing",
     siteName: "BrainWhite",
     type: "website",
@@ -19,20 +19,20 @@ export const metadata: Metadata = {
 
 const faqs = [
   {
-    q: "How does the 14-day trial work?",
-    a: "Connect a repository in 1 click via our native GitHub App. You get full access to automated AST knowledge graphs, learning paths, and PR evaluation for up to 3 engineers without entering a credit card.",
+    q: "How do I get started?",
+    a: "Book a demo. We connect one repository through the GitHub App and onboard an engineer onto one service with you.",
   },
   {
-    q: "Is customer source code stored permanently on BrainWhite servers?",
-    a: "Never. We employ an ephemeral analysis architecture: repository tarballs are loaded into isolated temporary containers for AST parsing and immediately purged. We never train public AI models on your IP.",
+    q: "Is my source code stored?",
+    a: "Yes. The repository is downloaded to a temporary directory for analysis and that directory is deleted afterwards. The text of each indexed file (with detected secrets redacted) is stored in our database so the code viewer and assistant can use it. Excerpts are sent to AI model providers to write summaries and answers.",
   },
   {
     q: "Can I connect private repositories?",
-    a: "Yes. Our native GitHub App automatically issues fine-grained, short-lived tokens per organization with least-privilege read access. Organizations can also supply their own encrypted Personal Access Tokens.",
+    a: "Yes. Install the GitHub App on your organization, or supply a personal access token, which we store encrypted.",
   },
   {
-    q: "What programming languages and frameworks are supported?",
-    a: "BrainWhite provides first-class deep AST symbol resolution for TypeScript, JavaScript, Python, Go, Rust, Java, and C++, with automatic framework detection for Next.js, FastAPI, Django, React, Express, and more.",
+    q: "What programming languages are supported?",
+    a: "Symbol extraction and import resolution cover TypeScript, JavaScript, Python and Java. Files in other languages are indexed and can be read, but without symbol-level analysis.",
   },
 ];
 
@@ -47,12 +47,12 @@ export default function PricingPage() {
         <div className="relative z-10 flex flex-col items-center text-center max-w-4xl mx-auto mb-16">
           {/* Heading - Pure Black & White, No Badges */}
           <h1 className="text-4xl sm:text-6xl md:text-7xl font-extrabold uppercase tracking-tight text-neutral-950 mb-6">
-            Predictable Pricing for High-Velocity Teams
+            Pricing
           </h1>
 
           {/* Subheading - Single Clean Line, No Subheading 2 */}
           <p className="text-base sm:text-lg md:text-xl text-neutral-600 font-sans max-w-2xl leading-relaxed">
-            Onboarding an engineer traditionally costs over $25,000 in lost senior engineering time. BrainWhite reduces this overhead by 75% from day one.
+            We are working with a small number of design partner teams. Book a demo to discuss your team.
           </p>
         </div>
 
@@ -68,9 +68,9 @@ export default function PricingPage() {
               <ShieldCheck className="w-6 h-6 text-neutral-900" />
             </div>
             <div>
-              <h4 className="text-base font-bold text-neutral-950 mb-1">SOC 2 &amp; Enterprise Security Ready</h4>
+              <h4 className="text-base font-bold text-neutral-950 mb-1">Security</h4>
               <p className="text-xs text-neutral-600 font-sans max-w-xl">
-                Dedicated VPC deployments, self-hosted LLM inference, encrypted database keys, and continuous audit trails are standard for enterprise tiers.
+                Access tokens are encrypted at rest and security-relevant actions are written to an audit log.
               </p>
             </div>
           </div>
@@ -78,7 +78,7 @@ export default function PricingPage() {
             href="/security"
             className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl border border-neutral-300 hover:border-neutral-900 bg-white text-xs font-semibold text-neutral-900 hover:bg-neutral-50 transition-colors shrink-0 shadow-2xs"
           >
-            <span>Review Security Whitepaper</span>
+            <span>Security details</span>
             <ArrowRight className="w-3.5 h-3.5" />
           </Link>
         </div>

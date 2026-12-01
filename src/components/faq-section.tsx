@@ -12,11 +12,11 @@ const faqs = [
   },
   {
     question: "Will it work with our tech stack?",
-    answer: "BrainWhite connects to your private GitHub/GitLab repositories and toolchains across Next.js, TypeScript, Python FastAPI, Go, Rust, Java, and monorepo configurations."
+    answer: "BrainWhite connects to your GitHub repositories. Symbol and import analysis covers TypeScript, JavaScript, Python and Java. Other languages are indexed as files without symbol analysis."
   },
   {
     question: "Is our proprietary code secure?",
-    answer: "Zero-retention architecture. Your code is never used to train public foundation models. Customer AST and embedding indexes are isolated with tenant-scoped row-level security."
+    answer: "The repository checkout is deleted after analysis. Indexed file text is stored in our database with detected secrets redacted, data access is scoped to your organization, and excerpts are sent to AI model providers to generate summaries and answers."
   },
   {
     question: "What does joining as a design partner involve?",
