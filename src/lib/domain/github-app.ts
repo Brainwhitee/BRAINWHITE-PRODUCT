@@ -130,30 +130,28 @@ export async function getInstallationAccessToken(installationId: string): Promis
   }
 }
 
-// Resolves GitHub token for an organization:
+// Resolves the GitHub token a tenant may act with:
 // 1. GitHub App installation token (preferred multi-tenant)
-// 2. Encrypted custom PAT fallback on Organisation
-// 3. Server GITHUB_TOKEN fallback
+// 2. The organisation's own encrypted PAT
+// Returns null when neither works. The server GITHUB_TOKEN is never used on behalf of a tenant: callers
+// must treat null as "GitHub not connected" (public data only, or ask the user to reconnect).
 export async function getOrgGithubToken(orgId: string): Promise<string | null> {
   const org = await db.organisation.findUnique({ where: { id: orgId } });
-  if (!org) return process.env.GITHUB_TOKEN ?? null;
+  if (!org) return null;
 
-  // 1. GitHub App installation
   if (org.githubInstallationId) {
     const appToken = await getInstallationAccessToken(org.githubInstallationId);
     if (appToken) return appToken;
   }
 
-  // 2. Custom encrypted PAT fallback
   if (org.githubTokenEnc) {
     try {
       const pat = decrypt(org.githubTokenEnc);
       if (pat) return pat;
     } catch (err) {
-      console.warn(`[github-app] Failed to decrypt custom PAT for org ${orgId}:`, err);
+      console.warn(`[github-app] Stored GitHub token for org ${orgId} cannot be decrypted; reconnect required:`, err instanceof Error ? err.name : "unknown");
     }
   }
 
-  // 3. Fallback to server env
-  return process.env.GITHUB_TOKEN ?? null;
+  return null;
 }
