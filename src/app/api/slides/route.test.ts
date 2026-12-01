@@ -233,4 +233,47 @@ describe("/api/slides/[id]", () => {
     const row = await testDb.slideDeck.findUniqueOrThrow({ where: { id: d.id } });
     expect(row.slides).toBe("[]");
   });
+
+  it("stores diagramCode as inert text: no sanitising rewrite, returned as JSON data", async () => {
+    const { login, deck } = await makeOrg("xss");
+    const owner = await login("OWNER");
+    const d = await deck(owner.id);
+    const payload = 'graph TD; A["<img src=x onerror=alert(1)>"]-->B; <script>alert(1)</script>';
+    const slides = [{ id: "s0", type: "diagram", title: "D", content: "c", order: 0, diagramCode: payload }];
+    expect((await PATCH(json("PATCH", { slides }), ctx(d.id))).status).toBe(200);
+    const row = await testDb.slideDeck.findUniqueOrThrow({ where: { id: d.id } });
+    expect(JSON.parse(row.slides)[0].diagramCode).toBe(payload);
+    const res = await GET_ONE(new Request("http://x"), ctx(d.id));
+    expect(res.headers.get("content-type")).toMatch(/^application\/json/);
+    expect((await res.json()).deck.slides[0].diagramCode).toBe(payload);
+  });
+
+  it("rejects an oversized body even when Content-Length is missing, and stores nothing", async () => {
+    const { login, deck } = await makeOrg("big");
+    const owner = await login("OWNER");
+    const d = await deck(owner.id);
+    const huge = JSON.stringify({ title: "x".repeat(600 * 1024) });
+    const req = new Request("http://x", { method: "PATCH", body: huge });
+    expect(req.headers.get("content-length")).toBeNull();
+    expect((await PATCH(req, ctx(d.id))).status).toBe(413);
+    const row = await testDb.slideDeck.findUniqueOrThrow({ where: { id: d.id } });
+    expect(row.title).not.toMatch(/^x{10}/);
+  });
+
+  it("rejects a lying or non-numeric Content-Length", async () => {
+    const { login, deck } = await makeOrg("cl");
+    const owner = await login("OWNER");
+    const d = await deck(owner.id);
+    const mk = (len: string, body: string) => new Request("http://x", { method: "PATCH", headers: { "content-length": len }, body });
+    const huge = JSON.stringify({ title: "x".repeat(600 * 1024) });
+    expect((await PATCH(mk("abc", '{"title":"ok"}'), ctx(d.id))).status).toBe(413);
+    expect((await PATCH(mk("10", huge), ctx(d.id))).status).toBe(413);
+  });
+
+  it("returns 400 for a body that is not JSON", async () => {
+    const { login, deck } = await makeOrg("nj");
+    const owner = await login("OWNER");
+    const d = await deck(owner.id);
+    expect((await PATCH(new Request("http://x", { method: "PATCH", body: "{not json" }), ctx(d.id))).status).toBe(400);
+  });
 });
