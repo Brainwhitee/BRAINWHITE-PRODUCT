@@ -36,7 +36,11 @@ export async function createTask(_: FormState, fd: FormData): Promise<FormState>
 
   let issue: { number: number | null; url: string | null } = { number: null, url: null };
   if (linked) issue = { number: linked.number, url: linked.url };
-  else if (fd.get("createIssue") === "on") issue = await createIssueForTask(me.orgId, repoId, d.title, `${d.description ?? ""}\n\n${acceptance.map((a) => `- [ ] ${a}`).join("\n")}`);
+  else if (fd.get("createIssue") === "on") {
+    const created = await createIssueForTask(me.orgId, repoId, d.title, `${d.description ?? ""}\n\n${acceptance.map((a) => `- [ ] ${a}`).join("\n")}`);
+    if (!created.ok) return { error: created.error };
+    issue = { number: created.number, url: created.url };
+  }
 
   const task = await db.task.create({
     data: {
