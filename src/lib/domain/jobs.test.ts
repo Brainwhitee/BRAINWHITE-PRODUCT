@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { testDb } from "tests/setup";
 import {
-  backoffSeconds, claimNextJob, completeJob, enqueueJob, failJob, heartbeatJob, listJobs, retryFailedJob,
+  backoffSeconds, claimNextJob, completeJob, enqueueJob, failJob, heartbeatJob, listJobs, redactSecrets, retryFailedJob,
 } from "@/lib/domain/jobs";
 
 const orgIds: string[] = [];
@@ -94,9 +94,9 @@ describe("claimNextJob", () => {
     const second = await claimNextJob(testDb, { owner: "w2", leaseMs: 1000, types: [type], now: at(5000) });
     expect(second).toMatchObject({ id: job.id, leaseOwner: "w2", attempts: 2 });
 
-    expect(await heartbeatJob(testDb, { id: job.id, owner: "w1", now: at(5001) })).toBeNull();
-    expect(await completeJob(testDb, { id: job.id, owner: "w1", now: at(5001) })).toBeNull();
-    expect(await failJob(testDb, { id: job.id, owner: "w1", userMessage: "stale", now: at(5001) })).toBeNull();
+    expect(await heartbeatJob(testDb, { id: job.id, owner: "w1", attempts: 1, now: at(5001) })).toBeNull();
+    expect(await completeJob(testDb, { id: job.id, owner: "w1", attempts: 1, now: at(5001) })).toBeNull();
+    expect(await failJob(testDb, { id: job.id, owner: "w1", attempts: 1, userMessage: "stale", now: at(5001) })).toBeNull();
     expect((await testDb.job.findUniqueOrThrow({ where: { id: job.id } })).leaseOwner).toBe("w2");
   });
 
@@ -116,15 +116,15 @@ describe("heartbeat, complete, fail", () => {
     const type = uniqueType();
     const { job } = await enqueueJob(testDb, { orgId: org.id, type, idempotencyKey: "h", runAt: T0 });
     await claimNextJob(testDb, { owner: "w1", leaseMs: 1000, types: [type], now: at(1) });
-    const beat = await heartbeatJob(testDb, { id: job.id, owner: "w1", leaseMs: 60_000, progress: "50%", now: at(900) });
+    const beat = await heartbeatJob(testDb, { id: job.id, owner: "w1", attempts: 1, leaseMs: 60_000, progress: "50%", now: at(900) });
     expect(beat?.progress).toBe("50%");
     expect(beat?.leaseExpiresAt?.getTime()).toBe(at(60_900).getTime());
     expect(await claimNextJob(testDb, { owner: "w2", types: [type], now: at(5000) })).toBeNull(); // extended lease holds
 
-    const done = await completeJob(testDb, { id: job.id, owner: "w1", now: at(6000) });
+    const done = await completeJob(testDb, { id: job.id, owner: "w1", attempts: 1, now: at(6000) });
     expect(done).toMatchObject({ status: "SUCCEEDED", leaseOwner: null });
     expect(await claimNextJob(testDb, { owner: "w2", types: [type], now: at(10_000_000) })).toBeNull();
-    expect(await completeJob(testDb, { id: job.id, owner: "w1" })).toBeNull();
+    expect(await completeJob(testDb, { id: job.id, owner: "w1", attempts: 1 })).toBeNull();
   });
 
   it("retries with backoff until the limit, then stays FAILED and inspectable; operator retry re-queues", async () => {
@@ -135,7 +135,7 @@ describe("heartbeat, complete, fail", () => {
     for (let attempt = 1; attempt <= 3; attempt++) {
       const claimed = await claimNextJob(testDb, { owner: "w", types: [type], now: at(now) });
       expect(claimed?.attempts).toBe(attempt);
-      const failed = await failJob(testDb, { id: job.id, owner: "w", userMessage: `try ${attempt} failed`, now: at(now) });
+      const failed = await failJob(testDb, { id: job.id, owner: "w", attempts: attempt, userMessage: `try ${attempt} failed`, now: at(now) });
       if (attempt < 3) {
         expect(failed?.status).toBe("QUEUED");
         expect(failed?.nextAttemptAt.getTime()).toBe(at(now + backoffSeconds(attempt) * 1000).getTime());
@@ -150,8 +150,8 @@ describe("heartbeat, complete, fail", () => {
     expect(await testDb.job.findUniqueOrThrow({ where: { id: job.id } })).toMatchObject({ status: "FAILED", lastError: "try 3 failed" });
 
     const requeued = await retryFailedJob(testDb, { orgId: org.id, id: job.id, now: at(now) });
-    expect(requeued).toMatchObject({ status: "QUEUED", attempts: 0, finishedAt: null });
-    expect((await claimNextJob(testDb, { owner: "w", types: [type], now: at(now + 1) }))?.attempts).toBe(1);
+    expect(requeued).toMatchObject({ status: "QUEUED", attempts: 3, maxAttempts: 8, finishedAt: null });
+    expect((await claimNextJob(testDb, { owner: "w", types: [type], now: at(now + 1) }))?.attempts).toBe(4);
   });
 
   it("fails immediately when not retryable and truncates long user messages", async () => {
@@ -159,11 +159,51 @@ describe("heartbeat, complete, fail", () => {
     const type = uniqueType();
     const { job } = await enqueueJob(testDb, { orgId: org.id, type, idempotencyKey: "n", runAt: T0 });
     await claimNextJob(testDb, { owner: "w", types: [type], now: at(1) });
-    const failed = await failJob(testDb, { id: job.id, owner: "w", userMessage: "x".repeat(2000), retryable: false, now: at(2) });
+    const failed = await failJob(testDb, { id: job.id, owner: "w", attempts: 1, userMessage: "x".repeat(2000), retryable: false, now: at(2) });
     expect(failed?.status).toBe("FAILED");
     expect(failed?.lastError).toHaveLength(500);
   });
 
+  it("rejects a stale execution when the SAME owner string reclaims after lease expiry", async () => {
+    const org = await makeOrg("same");
+    const type = uniqueType();
+    const { job } = await enqueueJob(testDb, { orgId: org.id, type, idempotencyKey: "s", runAt: T0 });
+    const first = await claimNextJob(testDb, { owner: "runner", leaseMs: 1000, types: [type], now: at(1) });
+    const second = await claimNextJob(testDb, { owner: "runner", leaseMs: 60_000, types: [type], now: at(5000) });
+    expect([first?.attempts, second?.attempts]).toEqual([1, 2]);
+
+    expect(await heartbeatJob(testDb, { id: job.id, owner: "runner", attempts: 1, progress: "stale", now: at(5001) })).toBeNull();
+    expect(await failJob(testDb, { id: job.id, owner: "runner", attempts: 1, userMessage: "stale", now: at(5001) })).toBeNull();
+    expect(await completeJob(testDb, { id: job.id, owner: "runner", attempts: 1, now: at(5001) })).toBeNull();
+    expect(await testDb.job.findUniqueOrThrow({ where: { id: job.id } })).toMatchObject({ status: "RUNNING", attempts: 2, progress: "", lastError: null });
+
+    expect(await completeJob(testDb, { id: job.id, owner: "runner", attempts: 2, now: at(5002) })).toMatchObject({ status: "SUCCEEDED" });
+  });
+
+  it("validates id, owner and attempts arguments", async () => {
+    await expect(heartbeatJob(testDb, { id: "", owner: "w", attempts: 1 })).rejects.toThrow();
+    await expect(completeJob(testDb, { id: "x", owner: "", attempts: 1 })).rejects.toThrow();
+    await expect(failJob(testDb, { id: "x", owner: "w", attempts: 0, userMessage: "m" })).rejects.toThrow();
+    await expect(failJob(testDb, { id: "x", owner: "w", attempts: 1.5, userMessage: "m" })).rejects.toThrow();
+    await expect(claimNextJob(testDb, { owner: "" })).rejects.toThrow();
+  });
+
+  it("redacts token-like strings from lastError and progress before storing", async () => {
+    const org = await makeOrg("redact");
+    const type = uniqueType();
+    const { job } = await enqueueJob(testDb, { orgId: org.id, type, idempotencyKey: "r", runAt: T0 });
+    await claimNextJob(testDb, { owner: "w", types: [type], now: at(1) });
+    const beat = await heartbeatJob(testDb, { id: job.id, owner: "w", attempts: 1, progress: "cloning with ghp_abcDEF123456 now", now: at(2) });
+    expect(beat?.progress).toBe("cloning with [redacted] now");
+    const failed = await failJob(testDb, { id: job.id, owner: "w", attempts: 1, userMessage: "401 Bearer abc.def-123 and sk-proj_abc123 and github_pat_11AA_bb", now: at(3) });
+    expect(failed?.lastError).toBe("401 [redacted] and [redacted] and [redacted]");
+    expect((await testDb.job.findUniqueOrThrow({ where: { id: job.id } })).lastError).not.toMatch(/ghp_|sk-|Bearer|github_pat_/);
+  });
+
+  it("redactSecrets leaves ordinary text alone", () => {
+    expect(redactSecrets("Repository import failed. Try again.")).toBe("Repository import failed. Try again.");
+    expect(redactSecrets("task-list sk")).toBe("task-list sk");
+  });
   it("backoffSeconds doubles and is capped", () => {
     expect([1, 2, 3].map(backoffSeconds)).toEqual([30, 60, 120]);
     expect(backoffSeconds(50)).toBe(3600);
@@ -179,7 +219,7 @@ describe("tenant isolation", () => {
     // Only A's job is failed, so claim it before B's job exists as due work for this type.
     await testDb.job.updateMany({ where: { orgId: b.id, type }, data: { nextAttemptAt: at(1_000_000) } });
     await claimNextJob(testDb, { owner: "w", types: [type], now: at(1) });
-    await failJob(testDb, { id: ja.id, owner: "w", userMessage: "boom", now: at(2) });
+    await failJob(testDb, { id: ja.id, owner: "w", attempts: 1, userMessage: "boom", now: at(2) });
 
     expect(await retryFailedJob(testDb, { orgId: b.id, id: ja.id })).toBeNull(); // cross-org denied
     expect((await testDb.job.findUniqueOrThrow({ where: { id: ja.id } })).status).toBe("FAILED");

@@ -7,6 +7,13 @@ import type { DbClient } from "@/lib/db";
 // SUCCEEDED and FAILED are terminal and stay in the table so they can be inspected. FAILED can be
 // re-queued by an operator with retryFailedJob. Callers do their own role checks; every function here
 // that takes an orgId only ever touches that org's rows. claimNextJob is runner-level and crosses orgs.
+//
+// Trust boundary: claimNextJob, heartbeatJob, completeJob and failJob are runner-only. Never call them
+// with ids, owners or attempt numbers taken from a client request; they must come from the job a runner
+// just claimed. The payload holds ids and references (for example a repository id), never credentials:
+// the runner resolves secrets itself at execution time. lastError and progress are shown to users, so
+// callers pass fixed, user-safe text and never err.message. As a backstop they are truncated and
+// token-like strings are redacted before storage (redactSecrets).
 
 export const JOB_STATUS = { QUEUED: "QUEUED", RUNNING: "RUNNING", SUCCEEDED: "SUCCEEDED", FAILED: "FAILED" } as const;
 export type JobStatus = (typeof JOB_STATUS)[keyof typeof JOB_STATUS];
@@ -28,7 +35,23 @@ const enqueueSchema = z.object({
   runAt: z.date().optional(),
 });
 
-const text = (s: string) => s.slice(0, MAX_TEXT);
+// Token-like strings that must never be stored in user-visible columns.
+const SECRET_PATTERNS = [/github_pat_[A-Za-z0-9_]+/g, /(?<![A-Za-z0-9])gh[pousr]_[A-Za-z0-9]+/g, /(?<![A-Za-z0-9])sk-[A-Za-z0-9_-]+/g, /Bearer\s+[A-Za-z0-9._~+/=-]+/gi];
+
+/** Replaces token-like substrings (ghp_, github_pat_, sk-, Bearer ...) with [redacted]. Best effort, not a substitute for user-safe messages. */
+export function redactSecrets(s: string): string {
+  return SECRET_PATTERNS.reduce((acc, re) => acc.replace(re, "[redacted]"), s);
+}
+
+// Redact before truncating so a token cut in half at the limit cannot slip past the patterns.
+const text = (s: string) => redactSecrets(s).slice(0, MAX_TEXT);
+
+const idSchema = z.string().min(1).max(200);
+const leaseMsSchema = z.number().int().min(1).max(24 * 3600_000).optional();
+const fenceSchema = z.object({ id: idSchema, owner: idSchema, attempts: z.number().int().min(1) });
+const heartbeatSchema = fenceSchema.extend({ leaseMs: leaseMsSchema, progress: z.string().max(10_000).optional() });
+const failSchema = fenceSchema.extend({ userMessage: z.string().max(10_000), retryable: z.boolean().optional() });
+const claimSchema = z.object({ owner: idSchema, leaseMs: leaseMsSchema, types: z.array(z.string().min(1).max(100)).optional() });
 
 /** Delay before the next try after `attempts` tries so far: 30s, 60s, 120s ... capped at one hour. */
 export function backoffSeconds(attempts: number): number {
@@ -77,7 +100,7 @@ export async function claimNextJob(
 ): Promise<Job | null> {
   const now = opts.now ?? new Date();
   const leaseUntil = new Date(now.getTime() + (opts.leaseMs ?? DEFAULT_LEASE_MS));
-  if (!opts.owner) throw new Error("A lease owner is required.");
+  claimSchema.parse(opts);
   await failExhaustedJobs(db, now);
   const typeFilter = opts.types?.length ? Prisma.sql`AND "type" IN (${Prisma.join(opts.types)})` : Prisma.empty;
   const due = Prisma.sql`"attempts" < "maxAttempts" AND (("status" = 'QUEUED' AND "nextAttemptAt" <= ${now}) OR ("status" = 'RUNNING' AND "leaseExpiresAt" < ${now}))`;
@@ -92,29 +115,32 @@ export async function claimNextJob(
   return rows[0] ?? null;
 }
 
-// The operations below are fenced: they only apply while the caller still owns a RUNNING job. After a
-// takeover the old owner's heartbeat/complete/fail match no row and return null, so a stale worker
-// cannot overwrite the new owner's result.
+// The operations below are fenced on the lease owner AND the attempt number returned by claimNextJob
+// (job.attempts). Every claim increments attempts, so even when the same owner string reclaims a job
+// after its lease expired, the earlier execution's heartbeat/complete/fail match no row and return
+// null. A stale worker therefore cannot overwrite the current execution's result.
 
 /** Extends the lease and optionally records progress. Null means the lease was lost. */
 export async function heartbeatJob(
   db: DbClient,
-  opts: { id: string; owner: string; leaseMs?: number; progress?: string; now?: Date },
+  opts: { id: string; owner: string; attempts: number; leaseMs?: number; progress?: string; now?: Date },
 ): Promise<Job | null> {
+  const v = heartbeatSchema.parse(opts);
   const now = opts.now ?? new Date();
   const rows = await db.$queryRaw<Job[]>`
-    UPDATE "Job" SET "leaseExpiresAt" = ${new Date(now.getTime() + (opts.leaseMs ?? DEFAULT_LEASE_MS))},
-      "progress" = COALESCE(${opts.progress === undefined ? null : text(opts.progress)}, "progress"), "updatedAt" = ${now}
-    WHERE "id" = ${opts.id} AND "status" = 'RUNNING' AND "leaseOwner" = ${opts.owner}
+    UPDATE "Job" SET "leaseExpiresAt" = ${new Date(now.getTime() + (v.leaseMs ?? DEFAULT_LEASE_MS))},
+      "progress" = COALESCE(${v.progress === undefined ? null : text(v.progress)}, "progress"), "updatedAt" = ${now}
+    WHERE "id" = ${v.id} AND "status" = 'RUNNING' AND "leaseOwner" = ${v.owner} AND "attempts" = ${v.attempts}
     RETURNING *`;
   return rows[0] ?? null;
 }
 
-export async function completeJob(db: DbClient, opts: { id: string; owner: string; now?: Date }): Promise<Job | null> {
+export async function completeJob(db: DbClient, opts: { id: string; owner: string; attempts: number; now?: Date }): Promise<Job | null> {
+  const v = fenceSchema.parse(opts);
   const now = opts.now ?? new Date();
   const rows = await db.$queryRaw<Job[]>`
     UPDATE "Job" SET "status" = 'SUCCEEDED', "leaseOwner" = NULL, "leaseExpiresAt" = NULL, "finishedAt" = ${now}, "updatedAt" = ${now}
-    WHERE "id" = ${opts.id} AND "status" = 'RUNNING' AND "leaseOwner" = ${opts.owner}
+    WHERE "id" = ${v.id} AND "status" = 'RUNNING' AND "leaseOwner" = ${v.owner} AND "attempts" = ${v.attempts}
     RETURNING *`;
   return rows[0] ?? null;
 }
@@ -126,10 +152,11 @@ export async function completeJob(db: DbClient, opts: { id: string; owner: strin
  */
 export async function failJob(
   db: DbClient,
-  opts: { id: string; owner: string; userMessage: string; retryable?: boolean; now?: Date },
+  opts: { id: string; owner: string; attempts: number; userMessage: string; retryable?: boolean; now?: Date },
 ): Promise<Job | null> {
+  const v = failSchema.parse(opts);
   const now = opts.now ?? new Date();
-  const retryable = opts.retryable ?? true;
+  const retryable = v.retryable ?? true;
   const retry = Prisma.sql`(${retryable} AND "attempts" < "maxAttempts")`;
   const rows = await db.$queryRaw<Job[]>`
     UPDATE "Job" SET
@@ -138,22 +165,25 @@ export async function failJob(
         THEN ${now} + make_interval(secs => LEAST(${BACKOFF_CAP_SECONDS}::double precision, ${BACKOFF_BASE_SECONDS}::double precision * power(2, "attempts" - 1)))
         ELSE "nextAttemptAt" END,
       "finishedAt" = CASE WHEN ${retry} THEN NULL ELSE ${now}::timestamp END,
-      "lastError" = ${text(opts.userMessage)}, "leaseOwner" = NULL, "leaseExpiresAt" = NULL, "updatedAt" = ${now}
-    WHERE "id" = ${opts.id} AND "status" = 'RUNNING' AND "leaseOwner" = ${opts.owner}
+      "lastError" = ${text(v.userMessage)}, "leaseOwner" = NULL, "leaseExpiresAt" = NULL, "updatedAt" = ${now}
+    WHERE "id" = ${v.id} AND "status" = 'RUNNING' AND "leaseOwner" = ${v.owner} AND "attempts" = ${v.attempts}
     RETURNING *`;
   return rows[0] ?? null;
 }
 
-/** Operator action: re-queue a FAILED job of this org with a fresh attempt budget. Null if not found or not FAILED. */
+/**
+ * Operator action: re-queue a FAILED job of this org with a fresh budget of DEFAULT_MAX_ATTEMPTS tries.
+ * attempts is never reset, so attempt numbers stay unique per job and a stale execution from before the
+ * retry can never match the fence of a later one. Null if not found or not FAILED.
+ */
 export async function retryFailedJob(db: DbClient, opts: { orgId: string; id: string; now?: Date }): Promise<Job | null> {
   const now = opts.now ?? new Date();
-  const { count } = await db.job.updateMany({
-    where: { id: opts.id, orgId: opts.orgId, status: JOB_STATUS.FAILED },
-    data: { status: JOB_STATUS.QUEUED, attempts: 0, nextAttemptAt: now, finishedAt: null, progress: "" },
-  });
+  const count = await db.$executeRaw`
+    UPDATE "Job" SET "status" = 'QUEUED', "maxAttempts" = "attempts" + ${DEFAULT_MAX_ATTEMPTS}, "nextAttemptAt" = ${now},
+      "finishedAt" = NULL, "progress" = '', "updatedAt" = ${now}
+    WHERE "id" = ${opts.id} AND "orgId" = ${opts.orgId} AND "status" = 'FAILED'`;
   return count === 1 ? db.job.findFirst({ where: { id: opts.id, orgId: opts.orgId } }) : null;
 }
-
 /** Org-scoped, newest first, cursor-paginated. Omits payload and lease owner. */
 export async function listJobs(
   db: DbClient,
