@@ -279,6 +279,10 @@ export async function resolveOAuthUser(
       if (byEmail.status !== "ACTIVE")
         return { ok: false, error: "This account has been deactivated" };
 
+      if (mode === "signup") {
+        return { ok: false, error: "An account with this email already exists. Please log in instead." };
+      }
+
       await client.oAuthAccount.create({
         data: {
           provider: profile.provider,
@@ -320,6 +324,10 @@ export async function resolveOAuthUser(
     if (byGithub) {
       if (byGithub.status !== "ACTIVE")
         return { ok: false, error: "This account has been deactivated" };
+
+      if (mode === "signup") {
+        return { ok: false, error: "An account already exists for this profile. Please log in instead." };
+      }
 
       const accountEmail = (profile.email || byGithub.email).toLowerCase();
       await client.oAuthAccount.upsert({
@@ -364,7 +372,16 @@ export async function resolveOAuthUser(
     profile.email = `${profile.username.toLowerCase()}@users.noreply.github.com`;
   }
 
-  // 3. User does not exist yet: Auto-provision Workspace + OWNER account (frictionless 1-click OAuth)
+  // 3. User does not exist yet:
+  if (mode === "login") {
+    return {
+      ok: false,
+      code: "oauth_no_account",
+      error: "No account found with this email. Please sign up first.",
+    };
+  }
+
+  // Auto-provision Workspace + OWNER account for signup mode (frictionless 1-click OAuth)
   if (!profile.email)
     return {
       ok: false,
