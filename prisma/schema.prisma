@@ -28,6 +28,7 @@ model Organisation {
   reports     Report[]
   githubEvents GithubEvent[]
   slideDecks   SlideDeck[]
+  jobs         Job[]
 }
 
 // role: OWNER | MANAGER | MENTOR | CANDIDATE
@@ -557,4 +558,34 @@ model Report {
   createdAt    DateTime @default(now())
 
   @@index([assignmentId])
+}
+
+// Durable background work. Tenant-scoped; claimed atomically with a lease (see src/lib/domain/jobs.ts).
+// status: QUEUED | RUNNING | SUCCEEDED | FAILED  (SUCCEEDED and FAILED are terminal; FAILED stays inspectable)
+// payload: JSON string, interpreted according to (type, payloadVersion). lastError must be user-safe.
+model Job {
+  id             String   @id @default(cuid())
+  orgId          String
+  org            Organisation @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  type           String
+  payloadVersion Int      @default(1)
+  payload        String   @default("{}")
+  idempotencyKey String
+  status         String   @default("QUEUED")
+  leaseOwner     String?
+  leaseExpiresAt DateTime?
+  attempts       Int      @default(0)
+  maxAttempts    Int      @default(5)
+  nextAttemptAt  DateTime @default(now())
+  progress       String   @default("")
+  lastError      String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  startedAt      DateTime?
+  finishedAt     DateTime?
+
+  @@unique([orgId, idempotencyKey])
+  @@index([status, nextAttemptAt])
+  @@index([status, leaseExpiresAt])
+  @@index([orgId, status, createdAt])
 }
