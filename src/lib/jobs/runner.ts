@@ -9,12 +9,12 @@ import { DEFAULT_LEASE_MS, claimNextJob, completeJob, failJob, heartbeatJob } fr
 // work into small jobs and record progress via ctx.heartbeat). Handlers resolve secrets themselves; the runner passes none.
 
 export type JobContext = {
-  /** Extends the lease and records user-visible progress (fixed text only). Throws LeaseLostError if the job was taken over. */
+  /** Extends the lease, records fixed-text progress. Throws LeaseLostError if the job was taken over. */
   heartbeat: (progress?: string) => Promise<void>;
 };
 export type JobHandler = (job: Job, ctx: JobContext) => Promise<void>;
 
-/** Throw from a handler when retrying cannot help (bad payload, missing resource). The job fails terminally. */
+/** Throw when retrying cannot help (bad payload, missing resource): the job fails terminally. */
 export class PermanentJobError extends Error {
   name = "PermanentJobError";
   constructor(message = "permanent job failure") {

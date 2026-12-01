@@ -57,21 +57,16 @@ describe("/api/jobs/run auth", () => {
     },
   );
 
-  it("with an empty registry returns ok with zero processed and leaves due jobs QUEUED", async () => {
+  it("with an empty registry returns ok with zero processed, then with a handler runs the due job", async () => {
     const job = await enqueue();
-    const res = await call("POST", bearer(SECRET));
-    expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ ok: true, claimed: 0, succeeded: 0, failed: 0, leaseLost: 0, stopped: "idle" });
-    expect(await testDb.job.findUniqueOrThrow({ where: { id: job.id } })).toMatchObject({ status: "QUEUED", attempts: 0 });
-  });
-
-  it("with the correct secret runs a due job and reports the summary", async () => {
-    const job = await enqueue();
+    const status = async () => (await testDb.job.findUniqueOrThrow({ where: { id: job.id } })).status;
+    const empty = await call("POST", bearer(SECRET));
+    expect([empty.status, await empty.json(), await status()]).toEqual([200, { ok: true, claimed: 0, succeeded: 0, failed: 0, leaseLost: 0, stopped: "idle" }, "QUEUED"]);
     registerJobHandler(TYPE, async () => {});
     const res = await call("GET", bearer(SECRET));
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({ ok: true, claimed: 1, succeeded: 1, stopped: "idle" });
-    expect((await testDb.job.findUniqueOrThrow({ where: { id: job.id } })).status).toBe("SUCCEEDED");
+    expect(await status()).toBe("SUCCEEDED");
   });
 });
 

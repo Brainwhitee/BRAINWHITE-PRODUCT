@@ -5,7 +5,7 @@ import { claimNextJob, enqueueJob } from "@/lib/domain/jobs";
 import { JOB_FAILURE_MESSAGES, PermanentJobError, registerJobHandler, runDueJobs } from "@/lib/jobs/runner";
 
 const orgIds: string[] = [];
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const rand = () => `${Date.now()}.${Math.random().toString(36).slice(2, 8)}`;
 const reload = (id: string) => testDb.job.findUniqueOrThrow({ where: { id } });
 const quiet = () => vi.spyOn(console, "error").mockImplementation(() => {});
@@ -16,9 +16,7 @@ async function setup(count = 1, maxAttempts = 3) {
   const org = await testDb.organisation.create({ data: { name: "Runner", slug: `runner-${rand()}` } });
   orgIds.push(org.id);
   const type = `runner.${rand()}`;
-  const jobs = await Promise.all(
-    Array.from({ length: count }, async (_, n) => (await enqueueJob(testDb, { orgId: org.id, type, idempotencyKey: `k${n}`, maxAttempts })).job),
-  );
+  const jobs = await Promise.all(Array.from({ length: count }, async (_, n) => (await enqueueJob(testDb, { orgId: org.id, type, idempotencyKey: `k${n}`, maxAttempts })).job));
   return { org, type, jobs, job: jobs[0] };
 }
 const run = (type: string, extra: { maxJobs?: number; budgetMs?: number } = {}) =>
@@ -46,15 +44,12 @@ describe("runDueJobs", () => {
   it("retries a throwing handler with backoff, then fails terminally with a fixed message", async () => {
     quiet();
     const { type, job } = await setup(1, 2);
-    registerJobHandler(type, async () => {
-      throw new Error("password=hunter2 postgres://u:pw@host/db ghp_abcdef123456");
-    });
+    registerJobHandler(type, async () => Promise.reject(new Error("password=hunter2 postgres://u:pw@host/db ghp_abcdef123456")));
     expect(await run(type)).toMatchObject({ claimed: 1, failed: 1 });
     const first = await reload(job.id);
     expect(first).toMatchObject({ status: "QUEUED", lastError: JOB_FAILURE_MESSAGES.unexpected });
     expect(first.nextAttemptAt.getTime()).toBeGreaterThan(Date.now() + 20_000);
     expect(await run(type)).toMatchObject({ claimed: 0 }); // not due yet
-
     await testDb.job.update({ where: { id: job.id }, data: { nextAttemptAt: new Date(Date.now() - 1000) } });
     expect(await run(type)).toMatchObject({ claimed: 1 });
     const last = await reload(job.id);
@@ -67,9 +62,7 @@ describe("runDueJobs", () => {
   it("fails a PermanentJobError terminally on the first attempt", async () => {
     quiet();
     const { type, job } = await setup(1, 5);
-    registerJobHandler(type, async () => {
-      throw new PermanentJobError("secret detail");
-    });
+    registerJobHandler(type, async () => Promise.reject(new PermanentJobError("secret detail")));
     await run(type);
     expect(await reload(job.id)).toMatchObject({ status: "FAILED", attempts: 1, lastError: JOB_FAILURE_MESSAGES.permanent });
   });
@@ -126,9 +119,7 @@ describe("runDueJobs", () => {
   it("stops starting jobs once the budget is nearly spent and honours maxJobs", async () => {
     const { type, jobs } = await setup(3);
     const where = (status: string) => ({ id: { in: jobs.map((j) => j.id) }, status });
-    registerJobHandler(type, async () => {
-      await sleep(900);
-    });
+    registerJobHandler(type, () => sleep(900));
     expect(await run(type, { budgetMs: 1000 })).toMatchObject({ claimed: 1, succeeded: 1, stopped: "budget" }); // reserve 200ms
     expect(await testDb.job.count({ where: where("QUEUED") })).toBe(2);
     expect(await run(type, { maxJobs: 1 })).toMatchObject({ claimed: 1, stopped: "maxJobs" });
