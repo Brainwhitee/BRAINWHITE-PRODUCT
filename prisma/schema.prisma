@@ -340,7 +340,7 @@ model Mission {
   version         Int      @default(1)
   status          String   @default("DRAFT")
   repoId          String
-  repo            Repository @relation(fields: [repoId], references: [id], onDelete: Cascade)
+  repo            Repository @relation(fields: [repoId], references: [id], onDelete: Restrict)
   pathId          String?
   path            LearningPath? @relation(fields: [pathId], references: [id], onDelete: SetNull)
   ownerId         String
