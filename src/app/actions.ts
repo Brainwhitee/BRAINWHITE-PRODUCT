@@ -13,7 +13,9 @@ import { appUrl } from "@/lib/config";
 import { audit } from "@/lib/audit";
 import { notify, sendEmail } from "@/lib/mailer";
 import { rateLimitDb } from "@/lib/rate-limit";
-import { syncRepository } from "@/lib/analyser/pipeline";
+import { requestRepoSync } from "@/lib/domain/repo-sync";
+import { registerJobHandlers } from "@/lib/jobs/handlers/repo-sync";
+import { runDueJobs } from "@/lib/jobs/runner";
 import { createAssignment } from "@/lib/domain/assign";
 import {
   issueEmailVerification,
@@ -237,6 +239,20 @@ export async function changeRole(fd: FormData) {
 
 // ---------- Codebase Analyser (CBA-01 / 03) ----------
 
+// Queues a sync job (org-checked). Returns once the job is persisted: "queued", not "finished".
+async function queueRepoSync(orgId: string, repoId: string) {
+  const queued = await requestRepoSync(db, { orgId, repoId });
+  // DEVELOPMENT ONLY: there is no cron locally, so run due sync jobs in this server process. Production relies on a
+  // scheduler calling /api/jobs/run (the repo page says so when CRON_SECRET is missing). Never awaited: the sync is long.
+  if (queued?.created && process.env.NODE_ENV === "development") {
+    registerJobHandlers();
+    runDueJobs({ budgetMs: 270_000, maxJobs: 1, types: [queued.job.type] }).catch((e: unknown) => {
+      console.error("[dev-jobs] run failed", e instanceof Error ? e.name : "unknown error");
+    });
+  }
+  return queued;
+}
+
 export async function addRepository(_: FormState, fd: FormData): Promise<FormState> {
   const me = await requirePermission("codebase:manage");
   const p = z
@@ -260,7 +276,7 @@ export async function addRepository(_: FormState, fd: FormData): Promise<FormSta
     },
   });
   await audit(me.orgId, me.id, "repo.connected", location);
-  void syncRepository(repo.id); // fire and forget; progress is visible on the repo page
+  await queueRepoSync(me.orgId, repo.id); // queued only; the repo page shows the persisted state
   redirect(`/projects/repos/${repo.id}`);
 }
 
@@ -297,7 +313,7 @@ export async function syncNow(fd: FormData) {
   }
 
   await audit(me.orgId, me.id, "repo.sync", repo.location);
-  void syncRepository(repo.id);
+  await queueRepoSync(me.orgId, repo.id);
   revalidatePath(`/projects/repos/${repo.id}`);
 }
 
