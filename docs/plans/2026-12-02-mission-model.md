@@ -58,6 +58,8 @@ Invariants (domain enforced, tested):
 4. Publish (PR3) requires: repo exists, mentor active and in org, at least one required criterion, a task title and description, a non-null `lastSyncedSha` on the repository.
 5. Revising a PUBLISHED mission (PR3) creates a new DRAFT row with `version = max + 1` in the same lineage, copying task and criteria. Publishing it archives the previous PUBLISHED version of that lineage in the same transaction. Archived versions stay readable, which is what a learner pinned to them needs.
 
+Version bump semantics (as built in PR3): the integer is assigned when a draft row is created (1 for a new mission, highest + 1 for a revision), not at publish. A concurrent second revision loses on `@@unique([lineageId, version])` or on the "a draft already exists" check, so there is never a duplicate version number or two open drafts. Publishing a draft publishes exactly the version number it already has. Domain functions: `publishMission`, `archiveMission`, `reviseMission`, `listVersions`; the server action `missionLifecycle` writes the audit entries `mission.published` (target `id:vN:sha`), `mission.archived`, `mission.revised`.
+
 Status model note: the brief asks for exactly DRAFT, PUBLISHED, ARCHIVED, so a superseded version is ARCHIVED. "Not assignable" is the meaning of ARCHIVED, readable history is kept.
 
 ## Migration

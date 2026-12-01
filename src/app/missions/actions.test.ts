@@ -8,7 +8,7 @@ vi.mock("next/headers", () => ({
 }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() })); // framework cache, needs a request context
 
-import { saveMission } from "./actions";
+import { missionLifecycle, saveMission } from "./actions";
 
 const created: string[] = [];
 const stamp = () => `${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
@@ -103,5 +103,64 @@ describe("saveMission action", () => {
     await login(b.manager.id);
     expect(await saveMission(undefined, form(b, { id: mine.id, title: "Hijacked title" }))).toMatchObject({ error: "Mission not found" });
     expect((await testDb.mission.findUniqueOrThrow({ where: { id: mine.id } })).title).toBe("Fix retries");
+  });
+});
+
+describe("missionLifecycle action", () => {
+  const lc = (id: string, intent: string) => {
+    const fd = new FormData();
+    fd.set("id", id);
+    fd.set("intent", intent);
+    return fd;
+  };
+  async function draftFor(o: Awaited<ReturnType<typeof makeOrg>>) {
+    await testDb.repository.update({ where: { id: o.repo.id }, data: { lastSyncedSha: "abc1234def" } });
+    await login(o.manager.id);
+    await redirectTarget(saveMission(undefined, form(o)));
+    return testDb.mission.findFirstOrThrow({ where: { orgId: o.org.id } });
+  }
+
+  it("redirects an unauthenticated caller and refuses mentor and candidate; the draft stays a draft", async () => {
+    const o = await makeOrg();
+    const d = await draftFor(o);
+    sessionToken = undefined;
+    expect(await redirectTarget(missionLifecycle(undefined, lc(d.id, "publish")))).toContain("/login");
+    for (const u of [o.mentor, o.candidate]) {
+      await login(u.id);
+      expect(await redirectTarget(missionLifecycle(undefined, lc(d.id, "publish")))).toMatch(/NEXT_REDIRECT/);
+    }
+    expect((await testDb.mission.findUniqueOrThrow({ where: { id: d.id } })).status).toBe("DRAFT");
+  });
+
+  it("manager publishes (pinned sha, audit), starts a new version (redirect, audit) and archives", async () => {
+    const o = await makeOrg();
+    const d = await draftFor(o);
+    const p = await missionLifecycle(undefined, lc(d.id, "publish"));
+    expect(p).toMatchObject({ success: true, message: expect.stringContaining("abc1234") });
+    expect(await testDb.mission.findUniqueOrThrow({ where: { id: d.id } })).toMatchObject({ status: "PUBLISHED", sourceSha: "abc1234def" });
+    expect(await testDb.auditLog.count({ where: { orgId: o.org.id, action: "mission.published" } })).toBe(1);
+
+    const digest = await redirectTarget(missionLifecycle(undefined, lc(d.id, "revise")));
+    const v2 = await testDb.mission.findFirstOrThrow({ where: { lineageId: d.lineageId, version: 2 } });
+    expect(digest).toContain(`/missions/${v2.id}`);
+    expect(await testDb.auditLog.count({ where: { orgId: o.org.id, action: "mission.revised" } })).toBe(1);
+
+    expect(await missionLifecycle(undefined, lc(v2.id, "archive"))).toMatchObject({ success: true });
+    expect((await testDb.mission.findUniqueOrThrow({ where: { id: v2.id } })).status).toBe("ARCHIVED");
+    expect(await testDb.auditLog.count({ where: { orgId: o.org.id, action: "mission.archived" } })).toBe(1);
+  });
+
+  it("returns the reasons when publishing is blocked, rejects unknown intents and cross-org ids", async () => {
+    const o = await makeOrg(); // repository was never analysed
+    await login(o.manager.id);
+    await redirectTarget(saveMission(undefined, form(o)));
+    const d = await testDb.mission.findFirstOrThrow({ where: { orgId: o.org.id } });
+    expect(await missionLifecycle(undefined, lc(d.id, "publish"))).toMatchObject({ error: expect.stringContaining("not been analysed") });
+    expect(await missionLifecycle(undefined, lc(d.id, "explode"))).toMatchObject({ error: "Unknown action" });
+    const other = await makeOrg();
+    await login(other.manager.id);
+    expect(await missionLifecycle(undefined, lc(d.id, "archive"))).toMatchObject({ error: "Mission not found" });
+    expect((await testDb.mission.findUniqueOrThrow({ where: { id: d.id } })).status).toBe("DRAFT");
+    expect(await testDb.auditLog.count({ where: { action: { startsWith: "mission." }, orgId: { in: [o.org.id, other.org.id] } } })).toBe(1); // only mission.created
   });
 });

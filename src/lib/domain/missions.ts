@@ -151,3 +151,90 @@ export async function listMissions(
   const items = rows.slice(0, take);
   return { ok: true, value: { items, nextCursor: rows.length > take ? rows[take].id : null } };
 }
+
+// ---------- Lifecycle: publish, archive, revise ----------
+
+// Runs fn atomically. A rolled-back test transaction client is already atomic, so it is used as is.
+function atomically<T>(client: DbClient, fn: (c: Prisma.TransactionClient) => Promise<T>): Promise<T> {
+  return "$transaction" in client ? client.$transaction(fn) : fn(client);
+}
+
+// Everything that must be true before a draft can be published. Returns every problem, not just the first.
+export async function publishProblems(client: DbClient, orgId: string, m: MissionWithCriteria): Promise<{ problems: string[]; sha: string | null }> {
+  const problems: string[] = [];
+  const repo = await client.repository.findFirst({ where: { id: m.repoId, orgId }, select: { lastSyncedSha: true } });
+  if (!repo) problems.push("The repository no longer exists");
+  else if (!repo.lastSyncedSha) problems.push("The repository has not been analysed yet. Run a sync first so the mission can be pinned to a commit");
+  if (!(await orgMentorOrNull(orgId, m.mentorId, client))) problems.push("The mentor is no longer an active member. Choose another mentor");
+  if (m.pathId && !(await client.learningPath.findFirst({ where: { id: m.pathId, orgId }, select: { id: true } }))) problems.push("The linked learning path no longer exists");
+  if (!m.taskTitle.trim()) problems.push("Add a task title");
+  if (!m.taskDescription.trim()) problems.push("Add a task description");
+  if (!m.criteria.some((c) => c.required)) problems.push("Add at least one required rubric criterion");
+  return { problems, sha: repo?.lastSyncedSha ?? null };
+}
+
+// DRAFT -> PUBLISHED. Pins the repository's current analysed commit and archives the previous published version
+// of the same mission in the same transaction, so at most one version per mission is PUBLISHED.
+export async function publishMission(client: DbClient, me: MissionActor, id: string): Promise<MissionResult<MissionWithCriteria>> {
+  if (!can(me.role, "missions:manage")) return fail("forbidden", "You do not have permission to manage missions");
+  return atomically(client, async (tx): Promise<MissionResult<MissionWithCriteria>> => {
+    const m = await tx.mission.findFirst({ where: { id, orgId: me.orgId }, include: withCriteria });
+    if (!m) return fail("not_found", "Mission not found");
+    if (m.status !== "DRAFT") return fail("conflict", "Only a draft can be published");
+    const { problems, sha } = await publishProblems(tx, me.orgId, m);
+    if (problems.length || !sha) return fail("invalid", `Cannot publish yet. ${problems.join(". ")}.`);
+    const done = await tx.mission.updateMany({
+      where: { id, orgId: me.orgId, status: "DRAFT" },
+      data: { status: "PUBLISHED", sourceSha: sha, publishedAt: new Date(), publishedById: me.id },
+    });
+    if (done.count !== 1) return fail("conflict", "This mission is no longer a draft");
+    await tx.mission.updateMany({ where: { orgId: me.orgId, lineageId: m.lineageId, status: "PUBLISHED", id: { not: id } }, data: { status: "ARCHIVED" } });
+    return { ok: true, value: await tx.mission.findFirstOrThrow({ where: { id, orgId: me.orgId }, include: withCriteria }) };
+  });
+}
+
+// DRAFT or PUBLISHED -> ARCHIVED (a draft is discarded this way). Content and the pinned sha are kept.
+export async function archiveMission(client: DbClient, me: MissionActor, id: string): Promise<MissionResult<MissionWithCriteria>> {
+  if (!can(me.role, "missions:manage")) return fail("forbidden", "You do not have permission to manage missions");
+  const m = await client.mission.findFirst({ where: { id, orgId: me.orgId }, select: { id: true } });
+  if (!m) return fail("not_found", "Mission not found");
+  const done = await client.mission.updateMany({ where: { id, orgId: me.orgId, status: { in: ["DRAFT", "PUBLISHED"] } }, data: { status: "ARCHIVED" } });
+  if (done.count !== 1) return fail("conflict", "This mission is already archived");
+  return { ok: true, value: await client.mission.findFirstOrThrow({ where: { id, orgId: me.orgId }, include: withCriteria }) };
+}
+
+// PUBLISHED -> a new DRAFT with version = highest version of the mission + 1 and the same content.
+// The published row is never touched, so what a learner already took stays exactly as it was.
+export async function reviseMission(client: DbClient, me: MissionActor, id: string): Promise<MissionResult<MissionWithCriteria>> {
+  if (!can(me.role, "missions:manage")) return fail("forbidden", "You do not have permission to manage missions");
+  try {
+    return await atomically(client, async (tx): Promise<MissionResult<MissionWithCriteria>> => {
+      const src = await tx.mission.findFirst({ where: { id, orgId: me.orgId }, include: withCriteria });
+      if (!src) return fail("not_found", "Mission not found");
+      if (src.status !== "PUBLISHED") return fail("conflict", "Only a published mission can get a new version");
+      const open = await tx.mission.findFirst({ where: { orgId: me.orgId, lineageId: src.lineageId, status: "DRAFT" }, select: { id: true } });
+      if (open) return fail("conflict", "A draft of the next version already exists. Edit or archive it first");
+      const top = await tx.mission.aggregate({ where: { orgId: me.orgId, lineageId: src.lineageId }, _max: { version: true } });
+      const next = await tx.mission.create({
+        data: {
+          orgId: me.orgId, lineageId: src.lineageId, version: (top._max.version ?? src.version) + 1, status: "DRAFT", ownerId: me.id,
+          repoId: src.repoId, pathId: src.pathId, mentorId: src.mentorId, title: src.title, taskTitle: src.taskTitle,
+          taskDescription: src.taskDescription, taskAcceptance: src.taskAcceptance,
+          criteria: { create: src.criteria.map((c) => ({ orgId: me.orgId, text: c.text, required: c.required, order: c.order })) },
+        },
+        include: withCriteria,
+      });
+      return { ok: true, value: next };
+    });
+  } catch (e) {
+    // Lost a race for the same version number: the unique (lineageId, version) index rejected the loser.
+    if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") return fail("conflict", "Another new version was just created. Reload the page");
+    throw e;
+  }
+}
+
+// All versions of one mission, newest first.
+export async function listVersions(client: DbClient, me: MissionActor, lineageId: string) {
+  if (!can(me.role, "missions:view")) return [];
+  return client.mission.findMany({ where: { orgId: me.orgId, lineageId }, select: { id: true, version: true, status: true, publishedAt: true }, orderBy: { version: "desc" }, take: 100 });
+}
