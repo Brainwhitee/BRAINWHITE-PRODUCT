@@ -67,9 +67,6 @@ export async function GET(req: NextRequest) {
     const target = mode === "link" ? "/connect-github" : "/login";
     const url = new URL(target, req.url);
     url.searchParams.set("error", "github_token_failed");
-    if (err instanceof Error) {
-      url.searchParams.set("error_description", err.message);
-    }
     return NextResponse.redirect(url);
   }
 }

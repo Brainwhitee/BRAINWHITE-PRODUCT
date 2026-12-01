@@ -163,9 +163,9 @@ export function Hero() {
                 className="flex items-center gap-3"
               >
                 <Image
-                  src="/Brainwhitelogo-dark.png"
+                  src="/brand/brainwhite-logo-dark.png"
                   alt="BrainWhite"
-                  width={180}
+                  width={178}
                   height={48}
                   className="h-8 sm:h-10 w-auto object-contain"
                   priority

@@ -23,8 +23,8 @@ export async function createIssueForTask(orgId: string, repoId: string | null, t
 
 export async function assignIssue(
   orgIdOrRepoLocation: string,
-  issueNumberOrRepoLocation?: any,
-  loginOrIssueNumber?: any,
+  issueNumberOrRepoLocation?: string | number,
+  loginOrIssueNumber?: string | number,
   maybeLogin?: string
 ) {
   let token: string | null = null;
@@ -34,14 +34,14 @@ export async function assignIssue(
 
   if (typeof maybeLogin === "string") {
     token = await getOrgGithubToken(orgIdOrRepoLocation);
-    repoLocation = issueNumberOrRepoLocation;
-    issueNumber = loginOrIssueNumber;
+    repoLocation = issueNumberOrRepoLocation as string;
+    issueNumber = loginOrIssueNumber as number;
     login = maybeLogin;
   } else {
     token = process.env.GITHUB_TOKEN ?? null;
     repoLocation = orgIdOrRepoLocation;
-    issueNumber = issueNumberOrRepoLocation;
-    login = loginOrIssueNumber;
+    issueNumber = issueNumberOrRepoLocation as number;
+    login = loginOrIssueNumber as string;
   }
 
   if (!token) return;

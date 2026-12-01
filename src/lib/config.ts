@@ -1,14 +1,11 @@
 // Single typed access point for environment variables (AGENTS.md §3).
 // Required vars fail fast at first use; optional integrations degrade visibly instead of faking.
+import { randomBytes } from "crypto";
 import { z } from "zod";
-
-const DEFAULT_DEV_ENCRYPTION_KEY =
-  "cfca75822c72d55b8178725b79d046f70229f1b750a8ceb20b45ebe4cbf9ae9e";
 
 const serverSchema = z.object({
   DATABASE_URL: z.string().min(1, "DATABASE_URL is required"),
   APP_URL: z.string().optional(),
-  ENCRYPTION_KEY: z.string().default(DEFAULT_DEV_ENCRYPTION_KEY),
 });
 
 export type ServerEnv = z.infer<typeof serverSchema>;
@@ -20,16 +17,35 @@ export function serverEnv(): ServerEnv {
   const parsed = serverSchema.safeParse({
     DATABASE_URL: process.env.DATABASE_URL,
     APP_URL: process.env.APP_URL,
-    ENCRYPTION_KEY: process.env.ENCRYPTION_KEY || DEFAULT_DEV_ENCRYPTION_KEY,
   });
   if (!parsed.success) {
     const missing = parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ");
-    throw new Error(`Invalid server environment configuration — ${missing}`);
+    throw new Error(`Invalid server environment configuration: ${missing}`);
   }
   cached = parsed.data;
   return cached;
 }
 
+const ENCRYPTION_KEY_HEX = /^[0-9a-fA-F]{64}$/;
+let ephemeralDevKey: Buffer | null = null;
+
+// 32-byte AES key from ENCRYPTION_KEY (64 hex chars). Required when NODE_ENV=production; a missing or
+// malformed key throws. Outside production a missing key yields a random per-process key, so data
+// encrypted in dev/test does not survive a restart. A set-but-malformed key always throws.
+export function encryptionKey(): Buffer {
+  const raw = (process.env.ENCRYPTION_KEY ?? "").trim();
+  if (raw) {
+    if (!ENCRYPTION_KEY_HEX.test(raw)) {
+      throw new Error("ENCRYPTION_KEY must be 64 hex characters (32 bytes). Generate one with: openssl rand -hex 32");
+    }
+    return Buffer.from(raw, "hex");
+  }
+  if (process.env.NODE_ENV === "production") {
+    throw new Error("ENCRYPTION_KEY is required in production. Generate one with: openssl rand -hex 32");
+  }
+  ephemeralDevKey ??= randomBytes(32);
+  return ephemeralDevKey;
+}
 // Public base URL used to build absolute links in emails and OAuth callbacks.
 // Bulletproof: handles custom APP_URL, Vercel deployments, or incoming request origins.
 export function appUrl(): string {

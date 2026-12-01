@@ -57,11 +57,11 @@ export function TubelightNavbar({ items, className }: NavBarProps) {
         <div className="pl-4 pr-3 hidden md:flex items-center">
           <Link href="/" className="hover:opacity-80 transition-opacity">
             <Image
-              src="/Brainwhitelogo-transparent.png"
+              src="/brand/brainwhite-logo-light.png"
               alt="BrainWhite"
-              width={120}
+              width={104}
               height={28}
-              className="h-5 w-auto object-contain"
+              className="h-7 w-auto object-contain"
             />
           </Link>
         </div>
