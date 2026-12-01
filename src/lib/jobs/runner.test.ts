@@ -11,12 +11,15 @@ const reload = (id: string) => testDb.job.findUniqueOrThrow({ where: { id } });
 const quiet = () => vi.spyOn(console, "error").mockImplementation(() => {});
 const logged = () => JSON.stringify(vi.mocked(console.error).mock.calls);
 
-// Claims are cross-org, so each test owns a unique job type and restricts its runs to it.
+// Claims are cross-org, so each test owns a unique job type and restricts its runs to it. Jobs are enqueued with runAt in
+// the past: nextAttemptAt otherwise defaults to the DATABASE clock, which in Docker runs a few ms ahead of the host
+// clock that claimNextJob compares against, so a just-enqueued job would randomly not be due yet.
+const DUE = () => new Date(Date.now() - 60_000);
 async function setup(count = 1, maxAttempts = 3) {
   const org = await testDb.organisation.create({ data: { name: "Runner", slug: `runner-${rand()}` } });
   orgIds.push(org.id);
   const type = `runner.${rand()}`;
-  const jobs = await Promise.all(Array.from({ length: count }, async (_, n) => (await enqueueJob(testDb, { orgId: org.id, type, idempotencyKey: `k${n}`, maxAttempts })).job));
+  const jobs = await Promise.all(Array.from({ length: count }, async (_, n) => (await enqueueJob(testDb, { orgId: org.id, type, idempotencyKey: `k${n}`, maxAttempts, runAt: DUE() })).job));
   return { org, type, jobs, job: jobs[0] };
 }
 const run = (type: string, extra: { maxJobs?: number; budgetMs?: number } = {}) =>

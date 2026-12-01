@@ -34,7 +34,8 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
-const enqueue = async () => (await enqueueJob(testDb, { orgId, type: TYPE, idempotencyKey: "k" })).job;
+// runAt in the past: the DB-clock default for nextAttemptAt can be a few ms ahead of the host clock (Docker), making a fresh job not yet due.
+const enqueue = async () => (await enqueueJob(testDb, { orgId, type: TYPE, idempotencyKey: "k", runAt: new Date(Date.now() - 60_000) })).job;
 
 describe("/api/jobs/run auth", () => {
   const cases: [string, Record<string, string>, number, string | undefined][] = [
@@ -44,9 +45,9 @@ describe("/api/jobs/run auth", () => {
     ["secret unset", bearer(""), 503, undefined],
     ["secret too short", bearer("short"), 503, "short"],
   ];
-  it.each(cases.flatMap(([n, h, s, env]) => (["GET", "POST"] as const).map((m) => [m, n, h, s, env] as const)))(
+  it.each(cases.flatMap(([n, h, s, env]) => (["GET", "POST"] as const).map((m) => [m, n, s, h, env] as const)))(
     "%s with %s: rejected with %i and no job runs",
-    async (method, _name, headers, status, env) => {
+    async (method, _name, status, headers, env) => {
       if (env === undefined) delete process.env.CRON_SECRET;
       else process.env.CRON_SECRET = env;
       const job = await enqueue();
