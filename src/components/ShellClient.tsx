@@ -2,6 +2,7 @@
 
 import React, { useState } from "react";
 import Link from "next/link";
+import Image from "next/image";
 import { can, type Permission } from "@/lib/rbac";
 import { SidebarNav, MobileNavToggle, type NavItemConfig } from "./SidebarNav";
 import { LogOut, Mail, Loader2, X } from "lucide-react";
@@ -142,8 +143,8 @@ export function ShellClient({
           className="flex items-center gap-2.5 group"
           title="Return to landing page"
         >
-          <div className="w-9 h-9 rounded-xl bg-black flex items-center justify-center text-white font-black text-lg shadow-sm group-hover:scale-105 transition-transform">
-            BW
+          <div className="w-9 h-9 rounded-xl bg-black flex items-center justify-center shadow-sm group-hover:scale-105 transition-transform">
+            <Image src="/brand/brainwhite-mark-light.png" alt="" width={24} height={24} className="h-6 w-auto object-contain" />
           </div>
           <div>
             <div className="text-black font-black text-xl tracking-tight leading-tight">
@@ -238,8 +239,8 @@ export function ShellClient({
               {renderSidebarContent()}
             </MobileNavToggle>
             <Link href={staff ? "/dashboard" : "/learn"} className="flex items-center gap-1.5">
-              <div className="w-6 h-6 rounded-lg bg-black flex items-center justify-center text-white font-black text-[10px] shadow-xs">
-                BW
+              <div className="w-6 h-6 rounded-lg bg-black flex items-center justify-center shadow-xs">
+                <Image src="/brand/brainwhite-mark-light.png" alt="" width={16} height={16} className="h-4 w-auto object-contain" />
               </div>
               <span className="font-bold text-xs sm:text-sm text-slate-900 tracking-tight">BrainWhite</span>
             </Link>

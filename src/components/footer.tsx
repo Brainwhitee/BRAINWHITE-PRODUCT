@@ -37,11 +37,11 @@ export function Footer() {
           <div className="md:col-span-2">
             <Link href="/" className="inline-block hover:opacity-80 transition-opacity">
               <Image
-                src="/Brainwhitelogo-transparent.png"
+                src="/brand/brainwhite-logo-light.png"
                 alt="BrainWhite"
-                width={140}
+                width={118}
                 height={32}
-                className="h-6 w-auto object-contain mb-3"
+                className="h-8 w-auto object-contain mb-3"
               />
             </Link>
             <p className="text-white/50 text-sm max-w-sm font-mono leading-relaxed">
