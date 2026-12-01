@@ -15,6 +15,7 @@ const PUBLIC_EXACT_PATHS = new Set([
   "/signup",
   "/forgot-password",
   "/reset-password",
+  "/book-demo",
 ]);
 
 // Public path prefixes
@@ -24,6 +25,7 @@ const PUBLIC_PREFIXES = [
   "/api/auth",
   "/api/github",
   "/api/support-chat",
+  "/api/book-demo",
   "/api/chat",
 ];
 
