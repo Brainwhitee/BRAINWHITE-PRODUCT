@@ -47,10 +47,10 @@ const DASHBOARD_WORKSPACES = [
     gradient: "from-emerald-500/20 via-teal-500/10 to-transparent",
     icon: FolderGit2,
     features: [
-      "1-Click multi-tenant GitHub App installation & private repo access",
+      "GitHub App installation and private repo access",
       "Automated AST architecture graphs and modular chunk extraction",
-      "Ephemeral sandbox execution with zero IP code retention",
-      "Multi-tenant role-based permissions and cryptographic audit logs",
+      "Repository checkout deleted after analysis",
+      "Role-based permissions and audit logs",
     ],
     cta: "Launch Repository Console",
   },

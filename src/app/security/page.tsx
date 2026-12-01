@@ -6,11 +6,11 @@ import { SonarGrid } from "@/components/ui/sonar-grid";
 import { GradientCard } from "@/components/ui/gradient-card";
 
 export const metadata: Metadata = {
-  title: "Security & Compliance — Enterprise Code Protection",
-  description: "Explore BrainWhite's security architecture: zero persistent code storage, AES-256-GCM encryption, strict RBAC, and SOC2/GDPR alignment.",
+  title: "Security",
+  description: "How BrainWhite handles your code and credentials: encrypted tokens, secret redaction, role-based access and org-scoped data.",
   openGraph: {
-    title: "BrainWhite Security — Enterprise Code Protection",
-    description: "Your Intellectual Property Stays Yours. Zero persistent storage and zero AI model training.",
+    title: "BrainWhite Security",
+    description: "How BrainWhite handles your repository, tokens and access.",
     url: "https://brainwhite.com/security",
     siteName: "BrainWhite",
     type: "website",
@@ -20,28 +20,28 @@ export const metadata: Metadata = {
 const securityPillars = [
   {
     iconName: "eye",
-    title: "Ephemeral Code Indexing",
-    desc: "Codebases are ingested inside ephemeral sandbox memory containers. Once the Abstract Syntax Tree symbols and dependency graph are generated, all source code checkouts are immediately destroyed.",
+    title: "Temporary Checkout",
+    desc: "The repository is downloaded to a temporary directory for analysis and that directory is deleted when the run ends. The text of indexed files is kept in the database so the code viewer and assistant can use it.",
   },
   {
     iconName: "shield",
-    title: "Zero Model Training Guarantee",
-    desc: "Your proprietary software code is never stored in public databases or used to train, fine-tune, or improve any foundational AI models. Strict enterprise zero-data-retention agreements apply.",
+    title: "Secret Redaction",
+    desc: "Private keys, cloud and GitHub tokens, API keys and password assignments found in source files are replaced with a placeholder before the text is stored or sent to an AI model provider.",
   },
   {
     iconName: "lock",
     title: "AES-256-GCM Authenticated Encryption",
-    desc: "All GitHub OAuth tokens, access credentials, and database secrets are encrypted at rest using AES-256-GCM with unique cryptographic nonces.",
+    desc: "GitHub access tokens are encrypted at rest using AES-256-GCM with a unique random nonce per value.",
   },
   {
     iconName: "key",
     title: "Strict Role-Based Access Control",
-    desc: "Granular separation of duties across Owner, Admin, Manager, and Candidate roles. Candidates only access their assigned learning paths and cannot inspect unauthorized repositories.",
+    desc: "Owner, Manager, Mentor and Candidate roles are checked on the server, and every query is scoped to your organization.",
   },
   {
     iconName: "server",
-    title: "Database Isolation & Connection Pooling",
-    desc: "Hosted on enterprise PostgreSQL instances with enforced SSL TLS 1.3 transport security, strict connection timeouts, and isolated tenant org boundaries.",
+    title: "Organization Scoping",
+    desc: "Every record belongs to an organization and every database query filters by it, so one organization cannot read another's data.",
   },
   {
     iconName: "filecheck",
@@ -53,19 +53,19 @@ const securityPillars = [
 const faqs = [
   {
     q: "Does BrainWhite store our proprietary source code?",
-    a: "No. BrainWhite only retains extracted metadata: AST symbol signatures (e.g. function names, exported interfaces), dependency graph edges, and file paths. Raw file contents are processed ephemerally and discarded.",
+    a: "Yes. Besides symbols, dependency edges and file paths, we store the text of each indexed file with detected secrets redacted. Only the temporary checkout used during analysis is deleted.",
   },
   {
-    q: "Are my repositories used to train AI models?",
-    a: "Never. All AI calls route through enterprise inference agreements with zero-data-retention policies. Your code is never fed into public training datasets.",
+    q: "Is my code sent to AI providers?",
+    a: "Yes. Excerpts of indexed code, after secret redaction, are sent to third-party AI model providers to write summaries and answer questions. We do not use your code to train models ourselves. Each provider's own data terms apply.",
   },
   {
     q: "What permissions does the GitHub integration require?",
-    a: "BrainWhite only requires read-only repository contents and metadata permissions. We never request write access to your production branches, code pushes, or organization settings.",
+    a: "The GitHub App is used to read repository contents and metadata.",
   },
   {
-    q: "How does BrainWhite comply with SOC2 and GDPR?",
-    a: "We maintain end-to-end data encryption in transit (TLS 1.3) and at rest (AES-256), continuous vulnerability scanning, automated audit logs, and support full data erasure upon request.",
+    q: "Do you hold a SOC 2 report or other certification?",
+    a: "No. BrainWhite has no compliance certification yet. Traffic uses HTTPS, passwords are hashed, GitHub tokens are encrypted at rest, and sign-in and account actions are written to an audit log.",
   },
 ];
 
@@ -80,12 +80,12 @@ export default function SecurityPage() {
         <div className="relative z-10 flex flex-col items-center text-center max-w-4xl mx-auto">
           {/* Heading - Pure Black & White, No Badges */}
           <h1 className="text-4xl sm:text-6xl md:text-7xl font-extrabold uppercase tracking-tight text-neutral-950 mb-6">
-            Your Intellectual Property Stays Yours
+            How BrainWhite Handles Your Code
           </h1>
 
           {/* Subheading - Single Clean Line, No Subheading 2 */}
           <p className="text-base sm:text-lg md:text-xl text-neutral-600 font-sans max-w-2xl leading-relaxed mb-10">
-            Engineered from the ground up with an ephemeral analysis architecture: zero persistent code storage, cryptographic token encryption, and zero AI model training.
+            What we store, what we send to AI providers, and how access is controlled.
           </p>
 
           <div className="flex flex-col sm:flex-row items-center gap-4 w-full sm:w-auto">
@@ -100,7 +100,7 @@ export default function SecurityPage() {
               href="/book-demo"
               className="inline-flex items-center justify-center gap-2 w-full sm:w-auto border border-neutral-300 hover:border-neutral-900 bg-white text-neutral-900 font-semibold text-xs uppercase tracking-wider px-8 py-4 rounded-full transition-colors"
             >
-              <span>Request Security Whitepaper</span>
+              <span>Talk to us</span>
             </Link>
           </div>
         </div>
@@ -110,13 +110,13 @@ export default function SecurityPage() {
       <section className="py-24 sm:py-32 px-6 sm:px-10 md:px-16 max-w-7xl mx-auto border-t border-neutral-200">
         <div className="text-center max-w-3xl mx-auto mb-16">
           <span className="text-xs font-mono uppercase tracking-widest text-neutral-500 block mb-2 font-medium">
-            Enterprise Protection
+            Security
           </span>
           <h2 className="text-3xl sm:text-5xl font-black uppercase tracking-tight text-neutral-950 mb-4">
-            Six Guarantees for Enterprise Code
+            How We Protect Your Code
           </h2>
           <p className="text-sm sm:text-base text-neutral-600 font-sans">
-            How we protect proprietary algorithms and enterprise assets at every layer.
+            What the product does today.
           </p>
         </div>
 
@@ -157,17 +157,17 @@ export default function SecurityPage() {
       {/* Bottom CTA */}
       <section className="py-20 px-6 sm:px-10 md:px-16 max-w-5xl mx-auto text-center border-t border-neutral-200">
         <h2 className="text-3xl sm:text-5xl font-black uppercase tracking-tight text-neutral-950 mb-6">
-          Ready for Enterprise Deployment
+          Questions about security?
         </h2>
         <p className="text-sm sm:text-base text-neutral-600 max-w-xl mx-auto mb-8 font-sans font-light">
-          Request custom VPC isolation, dedicated PostgreSQL tenancy, or a security audit call with our engineering team.
+          Book a call with our engineering team to go through your security questions.
         </p>
         <div className="flex flex-col sm:flex-row items-center justify-center gap-4">
           <Link
             href="/book-demo"
             className="inline-flex items-center justify-center gap-3 w-full sm:w-auto bg-neutral-950 hover:bg-neutral-800 text-white font-bold text-xs uppercase tracking-wider px-8 py-4 rounded-full transition-transform shadow-sm"
           >
-            <span>Book Security Review</span>
+            <span>Book a call</span>
             <ArrowRight className="w-4 h-4" />
           </Link>
         </div>

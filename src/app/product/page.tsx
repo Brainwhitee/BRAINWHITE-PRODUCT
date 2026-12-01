@@ -7,11 +7,11 @@ import { Icon3DHoverCard } from "@/components/ui/icon-3d-hover";
 import { GradientCard } from "@/components/ui/gradient-card";
 
 export const metadata: Metadata = {
-  title: "Product — BrainWhite AI Developer Readiness Engine",
+  title: "Product",
   description: "Transform complex enterprise codebases into interactive dependency graphs, personalized onboarding curricula, and real-time candidate readiness benchmarks.",
   openGraph: {
-    title: "BrainWhite Product — Codebase Ingestion to Production Engineer",
-    description: "Automated AST graphs, tailored learning paths, and 7-pillar Git evaluation to cut developer onboarding time by 75%.",
+    title: "BrainWhite Product",
+    description: "Code knowledge graphs, tailored learning paths, and pull request based evaluation for developer onboarding.",
     url: "https://brainwhite.com/product",
     siteName: "BrainWhite",
     type: "website",
@@ -23,41 +23,31 @@ const capabilities = [
     iconName: "network",
     title: "AST Knowledge Graph",
     description: "Deep AST parsing indexes your entire repository across files, symbols, modules, and import/export call hierarchies. New engineers navigate the codebase as an interactive map.",
-    metric: "< 45s",
-    metricLabel: "Average full-repo AST indexing",
   },
   {
     iconName: "layers",
     title: "Personalized Curriculum",
     description: "Tailored onboarding tracks synthesized automatically for junior, mid-level, and senior hires. Hands-on coding exercises, architectural handouts, and milestone assignments.",
-    metric: "3 Tiers",
-    metricLabel: "Role-adaptive path generation",
   },
   {
     iconName: "barchart",
     title: "7-Pillar Git Assessment",
     description: "Objective evaluation based on real pull requests and commit telemetry: Code Hygiene, Architectural Consistency, Velocity, Problem Solving, Security Adherence, Domain Grasp, and Git Rigor.",
-    metric: "100%",
-    metricLabel: "Data-driven readiness scoring",
   },
   {
     iconName: "sparkles",
     title: "Context-Grounded Pair Mentor",
-    description: "An AI tutor grounded exclusively in your company's actual codebase symbols and architecture. No hallucinations—answers cite exact file paths and line numbers.",
-    metric: "< 1.2s",
-    metricLabel: "Sub-second inference response",
+    description: "An AI tutor grounded in your indexed codebase, with answers that point to files and line ranges.",
   },
   {
     iconName: "gitpr",
     title: "Live PR Verification",
-    description: "Syncs directly with GitHub webhooks. Automatically validates student pull requests against repo testing harnesses, linting rules, and architectural standards.",
-    metric: "Zero",
-    metricLabel: "Senior dev interruptions needed",
+    description: "Receives GitHub webhooks so a candidate's pull requests are tracked against their assigned tasks.",
   },
   {
     iconName: "shield",
-    title: "Zero-Persistence Security",
-    description: "Ephemeral index containers run isolated from public networks. Code is never stored permanently and is never used to train foundational AI models.",
+    title: "Token Security",
+    description: "GitHub access tokens are encrypted at rest. The repository checkout is deleted after analysis; indexed file text is stored in the database with detected secrets redacted.",
     metric: "AES-256",
     metricLabel: "Authenticated token encryption",
   },
@@ -235,7 +225,7 @@ export default function ProductPage() {
                 Deploy Now
               </span>
               <h4 className="text-base font-black uppercase tracking-tight leading-tight mb-2">
-                Ready to cut onboarding ramp time by 75%?
+                Ready to onboard your next engineer?
               </h4>
               <p className="text-xs text-neutral-300 leading-relaxed font-sans">
                 Connect your organization&apos;s repository and launch your first cohort in under 10 minutes.

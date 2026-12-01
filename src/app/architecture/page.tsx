@@ -8,7 +8,7 @@ import { GradientCard } from "@/components/ui/gradient-card";
 
 export const metadata: Metadata = {
   title: "Architecture — The BrainWhite AST & Ingestion Engine",
-  description: "Deterministic graph processing, ephemeral containers, bidirectional AST maps, and an intelligent multi-model failover gateway.",
+  description: "Deterministic graph processing, import and symbol maps, and a multi-provider AI gateway with failover.",
   openGraph: {
     title: "BrainWhite Engine Architecture — Deterministic Graph Processing",
     description: "Deep dive into AST parsing, bi-directional dependency graphs, and our enterprise inference pipeline.",
@@ -52,12 +52,10 @@ const pipelineStages = [
 ];
 
 const technicalSpecs = [
-  { label: "AST Parsing Speed", value: "~1,200 files/min" },
-  { label: "AI Gateway Latency", value: "< 850ms (Primary)" },
   { label: "Failover Threshold", value: "5,000ms circuit breaker" },
   { label: "Database Engine", value: "PostgreSQL Connection Pool" },
   { label: "Token Encryption", value: "AES-256-GCM authenticated" },
-  { label: "Memory Isolation", value: "Ephemeral memory containers" },
+  { label: "Source checkout", value: "Temporary directory, deleted after analysis" },
 ];
 
 export default function ArchitecturePage() {
