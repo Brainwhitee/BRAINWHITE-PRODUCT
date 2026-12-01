@@ -17,7 +17,7 @@ const DASHBOARD_WORKSPACES = [
     features: [
       "4-Level onboarding modules with concrete line-by-line milestones",
       "Interactive AST symbol inspector & live call graph hierarchies",
-      "Hands-on sandbox tasks verified against repository test suites",
+      "Real tasks on your repository, tracked through GitHub pull requests",
       "Codebase Pair Copilot grounded strictly in your repository",
     ],
     cta: "Launch Developer Portal",

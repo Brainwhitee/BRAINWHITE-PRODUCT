@@ -54,7 +54,7 @@ const steps = [
     desc: "Candidates write real code on feature branches. They build features, fix seeded bugs, and submit pull requests directly to GitHub.",
     bullets: [
       "Real GitHub webhook PR event tracking",
-      "Automated test suite and lint validation",
+      "Pull request status and review tracked from GitHub",
       "AI feedback on architectural adherence before human review",
     ],
   },

@@ -17,7 +17,7 @@ const oldWaySteps = [
 const newWaySteps = [
   { label: "Structured Path", detail: "Day 1 to Core Contributor roadmap" },
   { label: "Codebase Context", detail: "Interactive architecture mapping" },
-  { label: "Guided Workflows", detail: "Safe sandboxes for early tasks" },
+  { label: "Guided Workflows", detail: "Scoped early tasks with mentor review" },
   { label: "Automated Tracking", detail: "Visibility for engineering managers" },
   { label: "Productive Engineer", detail: "Confidence in weeks, not months" },
 ];
