@@ -15,6 +15,7 @@ const PUBLIC_EXACT_PATHS = new Set([
   "/signup",
   "/forgot-password",
   "/reset-password",
+  "/book-demo",
 ]);
 
 // Public path prefixes

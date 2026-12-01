@@ -18,6 +18,12 @@ describe("middleware public API paths", () => {
     expect(res.headers.get("location")).toBeNull();
   });
 
+  it("serves the /book-demo page to logged-out visitors without a redirect", () => {
+    const res = middleware(new NextRequest("http://localhost/book-demo", { method: "GET" }));
+    expect(res.status).toBe(200);
+    expect(res.headers.get("location")).toBeNull();
+  });
+
   it("still redirects logged-out requests to a non-public API path to /login", () => {
     const res = call("/api/organizations");
     expect(res.status).toBe(307);
