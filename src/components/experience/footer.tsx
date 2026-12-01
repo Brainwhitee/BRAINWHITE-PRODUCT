@@ -293,7 +293,7 @@ const DEFAULT_COLUMNS: FooterColumn[] = [
   {
     title: "Enterprise",
     links: [
-      { label: "Security Whitepaper", href: "/security" },
+      { label: "Security", href: "/security" },
       { label: "GitHub App Connect", href: "/projects" },
       { label: "Book Demo", href: "/book-demo" },
       { label: "Manager HQ", href: "/dashboard" },
@@ -321,7 +321,7 @@ const DEFAULT_COLUMNS: FooterColumn[] = [
 
 const DEFAULT_ACTIONS: FooterAction[] = [
   { label: "Book Architecture Demo", href: "/book-demo", icon: "sparkle", variant: "outline" },
-  { label: "Start Free Trial", href: "/signup", icon: "bolt", variant: "solid" },
+  { label: "Get started", href: "/signup", icon: "bolt", variant: "solid" },
 ]
 
 const DEFAULT_DOODLES: DoodleKind[] = ["sparkle", "star", "bolt", "plane", "sparkle", "star", "bolt", "heart"]
@@ -1054,9 +1054,9 @@ export default function DoodleCrewFooter({
         <div className="dcf-brand">
           <NextLink href="/" className="inline-flex items-center gap-3 hover:opacity-80 transition-opacity">
             <Image
-              src="/Brainwhitelogo-transparent.png"
+              src="/brand/brainwhite-logo-light.png"
               alt="BrainWhite"
-              width={140}
+              width={118}
               height={32}
               className="h-7 w-auto object-contain"
             />

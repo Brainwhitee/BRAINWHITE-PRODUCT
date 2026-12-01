@@ -52,7 +52,12 @@ export async function assignIssue(
   }).catch(() => {});
 }
 
+// Accepts only https://github.com/<owner>/<repo>/issues/<n> (optionally followed by / ? or #). The returned
+// `url` is rebuilt from the parsed parts, so callers store a canonical link and never the raw user string.
 export function parseIssueUrl(url: string) {
-  const m = url.match(/github\.com\/([\w.-]+\/[\w.-]+)\/issues\/(\d+)/);
-  return m ? { repo: m[1], number: Number(m[2]) } : null;
+  const m = url.trim().match(/^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/issues\/(\d+)(?:[/?#].*)?$/);
+  if (!m || /^\.+$/.test(m[1]) || /^\.+$/.test(m[2])) return null;
+  const number = Number(m[3]);
+  if (!Number.isSafeInteger(number)) return null;
+  return { repo: `${m[1]}/${m[2]}`, number, url: `https://github.com/${m[1]}/${m[2]}/issues/${number}` };
 }

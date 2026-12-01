@@ -132,8 +132,8 @@ export function StudioInfo() {
               "Bi-Directional AST Knowledge Graph",
               "Role-Tailored Learning Path Synthesis",
               "Objective 7-Pillar Git Telemetry",
-              "Zero-Persistence Enterprise IP Sandbox",
-              "Native Multi-Tenant GitHub App Integration",
+              "Encrypted GitHub Access Tokens",
+              "GitHub App Integration",
             ].map((item, i) => (
               <li 
                 key={i} 

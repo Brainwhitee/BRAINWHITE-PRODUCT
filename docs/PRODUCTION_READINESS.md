@@ -29,6 +29,7 @@ Agents: read this before every task and update it when you change anything below
 | GITHUB_APP_CLIENT_ID / GITHUB_APP_CLIENT_SECRET | yes, to connect a GitHub App installation | GitHub App settings > General (enable user authorization during installation) | installs rejected as unverifiable |
 | Google OAuth id/secret | optional | Google Cloud Console | Google button shows "not configured" |
 | Email provider key (RESEND_API_KEY) | yes | Resend/SMTP | "email not configured" state |
+| DEMO_REQUEST_TO | yes (for /book-demo) | any mailbox you own, e.g. your founders' shared inbox | /book-demo returns 503 "not configured"; no email is sent |
 
 ### Durable job runner (/api/jobs/run)
 - `GET|POST /api/jobs/run` claims due rows of the `Job` table (src/lib/domain/jobs.ts), runs the handler registered for each

@@ -39,7 +39,7 @@ export function VideoScrubSection() {
     {
       icon: <ShieldCheck className="w-4 h-4 text-slate-900" />,
       title: "Verifiable Readiness Score",
-      desc: "Objective developer comprehension benchmarks evaluated directly on sandbox tasks."
+      desc: "Readiness measured from real onboarding activity: tasks, pull requests and mentor review."
     },
     {
       icon: <Zap className="w-4 h-4 text-slate-900" />,

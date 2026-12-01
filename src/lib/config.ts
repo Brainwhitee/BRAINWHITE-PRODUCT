@@ -67,6 +67,12 @@ export const isGoogleOAuthConfigured = () =>
 export const isGithubOAuthConfigured = () =>
   Boolean(process.env.GITHUB_CLIENT_ID && process.env.GITHUB_CLIENT_SECRET);
 
+// Inbox that receives public "book a demo" requests. Null = not configured (the route then
+// answers with an honest "not configured" error instead of pretending the request was sent).
+export function demoRequestRecipient(): string | null {
+  const parsed = z.string().trim().email().safeParse(process.env.DEMO_REQUEST_TO);
+  return parsed.success ? parsed.data : null;
+}
 export const CRON_SECRET_MIN_LENGTH = 32;
 // Shared secret for /api/cron/*. Unset or shorter than 32 chars counts as not configured (cron endpoints fail closed).
 export function cronSecret(): string | null {

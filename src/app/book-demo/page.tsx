@@ -151,7 +151,7 @@ export default function BookDemoPage() {
                     Demo Request Received
                   </h3>
                   <p className="text-xs sm:text-sm text-neutral-600 leading-relaxed max-w-xs mx-auto">
-                    We&apos;ve routed your details directly to <span className="text-neutral-900 font-mono font-medium">partnerbrainwhite@gmail.com</span>. Our technical founders will contact you within 24 hours.
+                    We&apos;ve received your details. Our technical founders will contact you within 24 hours.
                   </p>
                 </div>
                 <Button
