@@ -38,6 +38,9 @@ export function ShellClient({
         ...(can(user.role, "paths:manage") || can(user.role, "members:view")
           ? [{ label: "Learning Paths", href: "/paths", iconName: "GraduationCap" as const }]
           : []),
+        ...(can(user.role, "missions:view")
+          ? [{ label: "Missions", href: "/missions", iconName: "BookOpen" as const }]
+          : []),
         { label: "Tasks", href: "/tasks", iconName: "CheckSquare" },
         ...(can(user.role, "codebase:view")
           ? [{ label: "Codebase", href: "/projects", iconName: "FolderGit2" as const }]
