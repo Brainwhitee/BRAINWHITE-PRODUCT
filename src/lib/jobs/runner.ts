@@ -36,7 +36,6 @@ export class LeaseLostError extends Error {
 
 // Fixed, user-safe texts stored in Job.lastError. err.message is never stored.
 export const JOB_FAILURE_MESSAGES = {
-  noHandler: "No handler registered for this job type.",
   permanent: "The job could not be completed.",
   unexpected: "The job failed unexpectedly.",
 } as const;
@@ -54,7 +53,11 @@ export type RunOptions = {
   budgetMs: number;
   maxJobs: number;
   leaseMs?: number;
-  /** Restrict to these job types. Omit to claim every type (jobs without a handler then fail terminally). */
+  /**
+   * Restrict to these job types. Only types with a registered handler are ever claimed: omit this to claim every
+   * registered type, and with no registered handler nothing is claimed. Jobs of other types stay QUEUED for a build
+   * that knows them (rolling deploys, version skew).
+   */
   types?: string[];
 };
 
@@ -68,7 +71,8 @@ async function execute(job: Job, owner: string, leaseMs: number, summary: RunSum
   const fence = { id: job.id, owner, attempts: job.attempts };
   const handler = handlers.get(job.type);
   if (!handler) {
-    await failJob(db, { ...fence, userMessage: JOB_FAILURE_MESSAGES.noHandler, retryable: false });
+    // Unreachable: only registered types are claimed and handlers are never removed. Retry rather than lose the job.
+    await failJob(db, { ...fence, userMessage: JOB_FAILURE_MESSAGES.unexpected, retryable: true });
     summary.failed++;
     return;
   }
@@ -88,24 +92,30 @@ async function execute(job: Job, owner: string, leaseMs: number, summary: RunSum
     });
   }, Math.max(1000, Math.floor(leaseMs / 3)));
 
+  let failure: unknown;
   try {
     await handler(job, { heartbeat: beat });
-    clearInterval(timer);
-    if (lost || !(await completeJob(db, fence))) {
-      summary.leaseLost++;
-      return;
-    }
-    summary.succeeded++;
   } catch (err) {
-    clearInterval(timer);
-    const c = classify(err);
-    console.error("[jobs] handler failed", job.type, err instanceof Error ? err.name : "unknown error");
-    const row = c.leaseLost || lost ? null : await failJob(db, { ...fence, userMessage: c.message, retryable: c.retryable });
-    if (row) summary.failed++;
-    else summary.leaseLost++;
+    failure = err ?? new Error("unknown");
   } finally {
     clearInterval(timer);
   }
+
+  // DB errors from completeJob/failJob propagate to runDueJobs: the job stays RUNNING until its lease expires.
+  if (failure === undefined) {
+    if (lost || !(await completeJob(db, fence))) summary.leaseLost++;
+    else summary.succeeded++;
+    return;
+  }
+  const c = classify(failure);
+  console.error("[jobs] handler failed", job.type, failure instanceof Error ? failure.name : "unknown error");
+  if (c.leaseLost || lost) {
+    summary.leaseLost++;
+    return;
+  }
+  const row = await failJob(db, { ...fence, userMessage: c.message, retryable: c.retryable });
+  if (row) summary.failed++;
+  else summary.leaseLost++;
 }
 
 /**
@@ -119,7 +129,9 @@ export async function runDueJobs(opts: RunOptions): Promise<RunSummary> {
   const started = Date.now();
   const reserveMs = Math.min(30_000, opts.budgetMs * 0.2);
   const summary: RunSummary = { claimed: 0, succeeded: 0, failed: 0, leaseLost: 0, stopped: "idle" };
-  const types = opts.types?.length ? opts.types : undefined;
+  const registered = [...handlers.keys()];
+  const types = opts.types?.length ? opts.types.filter((x) => handlers.has(x)) : registered;
+  if (types.length === 0) return summary; // nothing this build can run: claim nothing
 
   for (;;) {
     if (summary.claimed >= opts.maxJobs) return { ...summary, stopped: "maxJobs" };
@@ -127,6 +139,14 @@ export async function runDueJobs(opts: RunOptions): Promise<RunSummary> {
     const job = await claimNextJob(db, { owner, leaseMs, types });
     if (!job) return summary;
     summary.claimed++;
-    await execute(job, owner, leaseMs, summary);
+    try {
+      await execute(job, owner, leaseMs, summary);
+    } catch (e) {
+      // completeJob/failJob could not write (DB error). The job stays RUNNING until its lease expires and is then
+      // retried, so stop and return what was done so far instead of throwing away the summary.
+      console.error("[jobs] could not record job result", e instanceof Error ? e.name : "unknown error");
+      summary.failed++;
+      return summary;
+    }
   }
 }
