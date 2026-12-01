@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { verifyCronRequest } from "@/lib/cron-auth";
 import { runDueJobs } from "@/lib/jobs/runner";
+import { registerJobHandlers } from "@/lib/jobs/handlers/repo-sync";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
@@ -9,6 +10,9 @@ export const maxDuration = 300;
 // No new job starts in the last ~30s of the budget; a job cut off by a timeout is taken over once its lease expires.
 const BUDGET_MS = 270_000;
 const MAX_JOBS = 20;
+
+// Handlers are registered here only, never from client or shared code.
+registerJobHandlers();
 
 async function run(req: Request) {
   const auth = verifyCronRequest(req);

@@ -40,8 +40,11 @@ Agents: read this before every task and update it when you change anything below
 - Per invocation: up to 20 jobs and 270 s (`maxDuration` 300 needs Pro; on Hobby lower both in the route); no new job starts in
   the last 30 s. A job cut off by a timeout or crash is retried after its 5 minute lease expires, with exponential backoff
   (30 s doubling to 1 h) and 5 attempts by default, then FAILED.
-- Handlers must be idempotent (at-least-once delivery) and short; split long work into small jobs that record progress. The
-  registry is empty today; moving syncRepository onto it is the next PR. Not included: UI to list and retry failed jobs.
+- Handlers must be idempotent (at-least-once delivery) and short; split long work into small jobs that record progress. Registered
+  handlers (src/lib/jobs/handlers/): `repo.sync` (manual "Sync now" and first sync after connecting a repo; 3 attempts). A sync is bounded
+  by the function `maxDuration`; a repo that needs longer needs chunked import (not done). Webhook-triggered sync still runs inline.
+  Locally (`NODE_ENV=development`) the action runs the job in-process; in production nothing runs it until a scheduler calls this
+  route, and the repo page says so while CRON_SECRET is unset. Not included: UI to list and retry failed jobs.
 ## C. Release checklist (per deploy)
 1. CI green on the PR; CodeRabbit comments resolved.
 2. Migration reviewed; backup taken; `prisma migrate deploy` run BEFORE new code serves traffic.

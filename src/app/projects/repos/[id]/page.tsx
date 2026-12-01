@@ -4,6 +4,8 @@ import { requirePermission } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { can } from "@/lib/rbac";
 import { isAiConfigured } from "@/lib/ai";
+import { isCronConfigured } from "@/lib/config";
+import { latestRepoSyncJob } from "@/lib/domain/repo-sync";
 import { Shell } from "@/components/Shell";
 import { AutoRefresh } from "@/components/AutoRefresh";
 import { disconnectRepo, syncNow } from "../../../actions";
@@ -31,11 +33,13 @@ export default async function RepoPage({ params }: { params: Promise<{ id: strin
   } catch {}
   const isStalled = Boolean(run && repo.syncStatus === "RUNNING" && (Date.now() - new Date(run.startedAt).getTime() > 2 * 60 * 1000));
   const running = repo.syncStatus === "RUNNING" && !isStalled;
+  const syncJob = await latestRepoSyncJob(db, { orgId: me.orgId, repoId: repo.id });
+  const queued = syncJob?.status === "QUEUED" && !running;
   const manage = can(me.role, "codebase:manage");
 
   return (
     <Shell user={me}>
-      {running && <AutoRefresh />}
+      {(running || queued) && <AutoRefresh />}
       <div className="mb-4 flex items-start justify-between">
         <div>
           <p className="text-xs text-slate-500">{repo.project.name}</p>
@@ -49,7 +53,7 @@ export default async function RepoPage({ params }: { params: Promise<{ id: strin
           <div className="flex gap-3 text-sm">
             <form action={syncNow}>
               <input type="hidden" name="id" value={repo.id} />
-              <button disabled={running} className="rounded-md bg-indigo-600 px-3 py-1.5 text-white disabled:opacity-50 cursor-pointer">{isStalled ? "Restart Sync" : "Sync now"}</button>
+              <button disabled={running || queued} className="rounded-md bg-indigo-600 px-3 py-1.5 text-white disabled:opacity-50 cursor-pointer">{isStalled ? "Restart Sync" : "Sync now"}</button>
             </form>
             <form action={disconnectRepo}>
               <input type="hidden" name="id" value={repo.id} />
@@ -61,6 +65,13 @@ export default async function RepoPage({ params }: { params: Promise<{ id: strin
 
       <p className="mb-4 text-sm"><Link href={`/projects/repos/${repo.id}/graph`} className="text-indigo-700 underline">Open architecture graph →</Link></p>
 
+      {queued && (
+        <p className="mb-4 text-sm text-slate-600">
+          {syncJob.attempts > 0 ? "Sync failed and will be retried." : "Sync queued."}
+          {process.env.NODE_ENV === "production" && !isCronConfigured() && " Scheduled processing is not configured on this server (CRON_SECRET is not set), so queued syncs do not start."}
+        </p>
+      )}
+      {syncJob?.status === "FAILED" && !running && <p className="mb-4 text-sm text-red-600">The last sync job failed after {syncJob.attempts} attempts. Sync again to retry.</p>}
       {run && (
         <section className="mb-6 rounded-lg border bg-white p-4 text-sm">
           <div className="mb-1 font-medium flex items-center gap-2 flex-wrap">
