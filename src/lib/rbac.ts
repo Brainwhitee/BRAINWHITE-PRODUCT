@@ -10,6 +10,8 @@ export const PERMISSIONS = {
   "codebase:manage": ["OWNER", "MANAGER"],
   "codebase:view": ["OWNER", "MANAGER", "MENTOR"],
   "paths:manage": ["OWNER", "MANAGER"],
+  "missions:manage": ["OWNER", "MANAGER"],
+  "missions:view": ["OWNER", "MANAGER", "MENTOR"],
   "learning:own": ["OWNER", "MANAGER", "MENTOR", "CANDIDATE"],
 } as const satisfies Record<string, readonly Role[]>;
 
