@@ -112,9 +112,11 @@ export async function runJobs() {
     const cand = await db.user.findUnique({ where: { id: t.assignment.userId } });
     if (!cand) continue;
     if (left > 0 && left <= DAY && !t.reminderSent) {
+      // Claim first so overlapping cron ticks cannot both send the reminder.
+      const claimed = await db.taskAssignment.updateMany({ where: { id: t.id, reminderSent: false }, data: { reminderSent: true } });
+      if (claimed.count === 0) continue;
       await sendEmail(t.assignment.orgId, cand.email, `Reminder: "${t.task.title}" is due within 24h`, `Due ${t.dueAt.toString()}\n${process.env.APP_URL}/tasks/${t.id}`);
       await notify(cand.id, "Task due within 24h", t.task.title);
-      await db.taskAssignment.update({ where: { id: t.id }, data: { reminderSent: true } });
       out.reminders++;
     }
     if (left < 0 && !t.overdueAlerted) {

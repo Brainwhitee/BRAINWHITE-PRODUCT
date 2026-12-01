@@ -61,7 +61,7 @@ const steps = [
   {
     num: "05",
     title: "7-Pillar Telemetry & Executive Reports",
-    desc: "Engineering managers receive real-time telemetry on candidate progress, code hygiene, and readiness scores, complete with automated weekly digests and slide decks.",
+    desc: "Engineering managers receive real-time telemetry on candidate progress, code hygiene, and readiness scores, complete with weekly progress reports and on-demand slide decks.",
     bullets: [
       "Quantitative 7-pillar developer evaluation",
       "AI-generated weekly executive report summaries",

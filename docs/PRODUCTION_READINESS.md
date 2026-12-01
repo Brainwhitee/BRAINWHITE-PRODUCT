@@ -7,8 +7,8 @@ Agents: read this before every task and update it when you change anything below
 - [x] Real email provider in src/lib/mailer.ts (invites, verification, password reset).
 - [x] Email verification + password reset flows.
 - [x] Rate limiting on login, signup, reset, chat and other expensive endpoints.
-- [ ] Background work not tied to in-process timers: replace src/instrumentation.ts
-      scheduler + `void syncRepository` with Vercel Cron routes + a job queue/status table;
+- [ ] Background work not tied to in-process timers: scheduler now runs via /api/cron/tick (done, needs CRON_SECRET on Vercel);
+      still open: `void syncRepository` with Vercel Cron routes + a job queue/status table;
       handle jobs stuck in RUNNING.
 - [x] Demo accounts removed from production; seed only runs in dev. ALLOW_LOCAL_REPOS=false.
 - [x] Fresh ENCRYPTION_KEY and GITHUB_WEBHOOK_SECRET generated for production.
@@ -21,6 +21,7 @@ Agents: read this before every task and update it when you change anything below
 |---|---|---|---|
 | DATABASE_URL | yes | Neon/Supabase/Vercel Postgres | app refuses to start |
 | ENCRYPTION_KEY | yes | `openssl rand -hex 32` (exactly 64 hex chars) | app refuses to start (checked in src/instrumentation-node.ts); no fallback key exists. Rotating it makes stored GitHub PATs unreadable, so orgs must re-save them |
+| CRON_SECRET | yes (min 32 chars) | `openssl rand -hex 32`; set on Vercel Production. Vercel Cron sends it automatically as `Authorization: Bearer <CRON_SECRET>` | `/api/cron/tick` answers 503, so reminders, overdue alerts and weekly/final reports never run in production |
 | APP_URL | yes | your production URL | email links break |
 | GITHUB_WEBHOOK_SECRET | yes | you choose, set in GitHub webhook | webhook rejected |
 | AUTO_SYNC_ON_PUSH | no | set to `true` to enable | off: pushes do not trigger a sync (default, safe on deploy) |
@@ -29,6 +30,17 @@ Agents: read this before every task and update it when you change anything below
 | GITHUB_APP_CLIENT_ID / GITHUB_APP_CLIENT_SECRET | yes, to connect a GitHub App installation | GitHub App settings > General (enable user authorization during installation) | installs rejected as unverifiable |
 | Google OAuth id/secret | optional | Google Cloud Console | Google button shows "not configured" |
 | Email provider key (RESEND_API_KEY) | yes | Resend/SMTP | "email not configured" state |
+
+### Scheduled jobs (cron)
+- Production runs reminders and reports through `GET|POST /api/cron/tick` (vercel.json, every 15 minutes). The
+  in-process `setInterval` in src/instrumentation-node.ts runs only when NODE_ENV is not `production`.
+- Vercel Hobby only allows daily crons, so a 15-minute schedule needs the Pro plan. On Hobby, deploys with this
+  vercel.json are rejected; use an external scheduler instead (any service that sends
+  `POST https://<APP_URL>/api/cron/tick` with `Authorization: Bearer <CRON_SECRET>` every 15 minutes) and remove the `crons` entry.
+- Concurrent ticks: reminder flags are claimed atomically, so overlapping ticks do not double-send reminders.
+  Overdue alerts (in-app notifications only) and weekly/final reports have no claim, so two ticks running at the
+  same moment can duplicate them, and a duplicate report also sends a duplicate email. Sequential ticks are safe.
+  Fixing this needs a schema change (follow-up).
 
 ## C. Release checklist (per deploy)
 1. CI green on the PR; CodeRabbit comments resolved.
