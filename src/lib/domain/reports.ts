@@ -2,6 +2,7 @@ import { db } from "../db";
 import { notify, sendEmail } from "../mailer";
 import { computeMetrics, type Metrics } from "./metrics";
 import { callAi, isAiConfigured } from "../ai";
+import { orgRecipients } from "./org-refs";
 
 const DAY = 86400_000;
 const n = (v: number | null | undefined, unit = "") => (v == null ? "n/a" : `${v}${unit}`);
@@ -87,12 +88,9 @@ export async function generateReport(assignmentId: string, type: "WEEKLY" | "FIN
   const report = await db.report.create({
     data: { orgId: a.orgId, assignmentId, type, periodStart: start, periodEnd: end, metrics: JSON.stringify(m), narrative },
   });
-  const recipients = new Set([a.mentorId, a.path.createdBy].filter(Boolean) as string[]);
-  for (const id of recipients) {
-    const u = await db.user.findUnique({ where: { id } });
-    if (!u) continue;
+  for (const u of await orgRecipients(a.orgId, [a.mentorId, a.path.createdBy])) {
     await sendEmail(a.orgId, u.email, `${type === "FINAL" ? "Final" : "Weekly"} onboarding report: ${m.candidate.name}`, `${narrative}\n\nFull report: ${process.env.APP_URL}/reports/${report.id}`);
-    await notify(id, `${type === "FINAL" ? "Final" : "Weekly"} report ready`, m.candidate.name);
+    await notify(u.id, `${type === "FINAL" ? "Final" : "Weekly"} report ready`, m.candidate.name);
   }
   await db.report.update({ where: { id: report.id }, data: { sentAt: new Date() } });
   return report;
@@ -109,7 +107,7 @@ export async function runJobs() {
   });
   for (const t of open) {
     const left = t.dueAt.getTime() - now.getTime();
-    const cand = await db.user.findUnique({ where: { id: t.assignment.userId } });
+    const cand = await db.user.findFirst({ where: { id: t.assignment.userId, orgId: t.assignment.orgId } });
     if (!cand) continue;
     if (left > 0 && left <= DAY && !t.reminderSent) {
       await sendEmail(t.assignment.orgId, cand.email, `Reminder: "${t.task.title}" is due within 24h`, `Due ${t.dueAt.toString()}\n${process.env.APP_URL}/tasks/${t.id}`);
@@ -118,8 +116,8 @@ export async function runJobs() {
       out.reminders++;
     }
     if (left < 0 && !t.overdueAlerted) {
-      for (const id of new Set([t.assignment.mentorId, t.assignment.path.createdBy].filter(Boolean) as string[]))
-        await notify(id, "Task overdue", `${cand.name}: ${t.task.title}`);
+      for (const u of await orgRecipients(t.assignment.orgId, [t.assignment.mentorId, t.assignment.path.createdBy]))
+        await notify(u.id, "Task overdue", `${cand.name}: ${t.task.title}`);
       await db.taskAssignment.update({ where: { id: t.id }, data: { overdueAlerted: true } });
       out.overdue++;
     }
