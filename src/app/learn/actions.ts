@@ -22,5 +22,5 @@ export async function markComplete(fd: FormData) {
     if (a.mentorId) await notify(a.mentorId, "Learning path completed", `${me.name} finished all mandatory items.`);
   }
   revalidatePath(`/learn/${a.id}`);
-  redirect(nextId ? `/learn/${a.id}/${nextId}` : `/learn/${a.id}`);
+  redirect(nextId ? `/learn/${a.id}/${nextId}` : "/learn/next");
 }

@@ -51,6 +51,7 @@ export function ShellClient({
         { label: "Slide Decks", href: "/slides", iconName: "Presentation" },
       ]
     : [
+        { label: "Next Step", href: "/learn/next", iconName: "Home" },
         { label: "My Learning", href: "/learn", iconName: "BookOpen" },
         { label: "Code Map", href: "/learn/map", iconName: "Network" },
         { label: "My Tasks", href: "/tasks", iconName: "CheckSquare" },
