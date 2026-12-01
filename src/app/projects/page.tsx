@@ -17,14 +17,23 @@ import {
   Unlink,
 } from "lucide-react";
 
+const INSTALL_ERRORS: Record<string, string> = {
+  invalid_install_state: "The GitHub connection request expired or did not start from this session. Start it again from this page.",
+  missing_installation_id: "GitHub did not return a valid installation. Start the connection again.",
+  installation_not_authorized: "That GitHub installation could not be verified for your account, or it is already connected to another organization.",
+  app_installation_unverifiable: "GitHub App verification is not configured on this server.",
+  app_installation_failed: "The GitHub connection failed. Try again.",
+};
+
 interface ProjectsProps {
-  searchParams?: Promise<{ installed?: string }>;
+  searchParams?: Promise<{ installed?: string; error?: string }>;
 }
 
 export default async function Projects({ searchParams }: ProjectsProps) {
   const me = await requirePermission("codebase:view");
   const params = searchParams ? await searchParams : undefined;
   const justInstalled = params?.installed === "true";
+  const installError = params?.error ? INSTALL_ERRORS[params.error] : undefined;
 
   const [org, projects] = await Promise.all([
     db.organisation.findUniqueOrThrow({ where: { id: me.orgId } }),
@@ -43,8 +52,7 @@ export default async function Projects({ searchParams }: ProjectsProps) {
 
   const local = process.env.ALLOW_LOCAL_REPOS === "true";
   const canManage = can(me.role, "codebase:manage");
-  const appSlug = process.env.GITHUB_APP_SLUG || "brainwhite";
-  const installUrl = `https://github.com/apps/${appSlug}/installations/new`;
+  const installUrl = "/api/github/app/install";
 
   return (
     <Shell user={me}>
@@ -71,6 +79,12 @@ export default async function Projects({ searchParams }: ProjectsProps) {
             Dismiss
           </Link>
         </div>
+      )}
+
+      {installError && (
+        <p role="alert" className="mb-6 text-xs text-slate-950">
+          {installError}
+        </p>
       )}
 
       {/* GitHub Organization Integration */}

@@ -86,7 +86,7 @@ export default function CloudWatchForm({ className }: CloudWatchFormProps) {
       }
 
       setIsSubmitted(true);
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.warn("API route notice, activating fallback confirmation:", err);
       setIsSubmitted(true);
     } finally {
@@ -240,7 +240,7 @@ export default function CloudWatchForm({ className }: CloudWatchFormProps) {
                     Full Name *
                   </Label>
                   <span className="font-chalk text-base text-neutral-500 font-normal">
-                    ~ who's building?
+                    ~ who&apos;s building?
                   </span>
                 </div>
                 <Input

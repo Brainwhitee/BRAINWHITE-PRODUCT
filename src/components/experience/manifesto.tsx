@@ -34,9 +34,9 @@ export function Manifesto() {
         </h2>
         
         <div className="mt-24 grid md:grid-cols-3 gap-12 max-w-5xl mx-auto text-body text-muted font-light px-6">
-          <p>Scattered documentation across repos, wikis, tickets, and chat. Most of it assumes the reader already knows what's going on.</p>
+          <p>Scattered documentation across repos, wikis, tickets, and chat. Most of it assumes the reader already knows what&apos;s going on.</p>
           <p>Repetitive mentor time. Senior developers re-explain the same architecture to every new joiner.</p>
-          <p>Slow time to first commit. New hires need weeks to go from "I have access" to "I can actually contribute."</p>
+          <p>Slow time to first commit. New hires need weeks to go from &quot;I have access&quot; to &quot;I can actually contribute.&quot;</p>
         </div>
       </div>
     </section>

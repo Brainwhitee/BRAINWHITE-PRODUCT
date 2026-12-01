@@ -4,6 +4,7 @@ import { useState, useEffect } from "react";
 import { GrainGradient } from "@paper-design/shaders-react";
 import { cn } from "@/lib/utils";
 import { ArrowRight, Mail, Lock, Eye, EyeOff, Check, Sparkles, ShieldCheck } from "lucide-react";
+import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 
 type Mode = "login" | "signup";
@@ -184,12 +185,12 @@ export default function AuthSectionOne({ mode = "login", initialError }: AuthSec
         <div className="flex items-start rounded-2xl border border-black/15 bg-white px-5 py-8 sm:px-10 dark:border-white/10 dark:bg-[#0a0a0a] lg:min-h-0 lg:px-14 lg:py-20 xl:px-20">
           <div className="mx-auto w-full max-w-[590px]">
             <div className="mb-6">
-              <a 
-                href="/" 
+              <Link
+                href="/"
                 className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-black/60 hover:text-black dark:text-white/60 dark:hover:text-white transition-colors"
               >
                 <span>&larr; Back to Home</span>
-              </a>
+              </Link>
             </div>
             <div>
               <h1 className="text-3xl font-medium tracking-[-0.04em] sm:text-4xl lg:text-[42px] lg:leading-[1.05] xl:text-[48px]">

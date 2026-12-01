@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useRef, useEffect } from "react";
-import { motion, useScroll, useTransform } from "framer-motion";
+import { motion, useScroll, useTransform, type MotionValue } from "framer-motion";
 
 // --- Particle Network Graph Background ---
 const ParticleNetwork = () => {
@@ -20,7 +20,7 @@ const ParticleNetwork = () => {
     let width = 0;
     let height = 0;
     
-    let mouse = { x: -1000, y: -1000 };
+    const mouse = { x: -1000, y: -1000 };
 
     const init = () => {
       width = window.innerWidth;
@@ -129,7 +129,7 @@ const ParticleNetwork = () => {
 
 
 // --- Scroll Reveal Text ---
-const TextReveal = ({ children, progress, range }: { children: React.ReactNode, progress: any, range: [number, number] }) => {
+const TextReveal = ({ children, progress, range }: { children: React.ReactNode, progress: MotionValue<number>, range: [number, number] }) => {
   const opacity = useTransform(progress, range, [0.1, 1]);
   const y = useTransform(progress, range, [10, 0]);
   const filter = useTransform(progress, range, ["blur(8px)", "blur(0px)"]);

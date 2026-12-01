@@ -4,6 +4,15 @@ import { useEffect, useState } from "react";
 import { motion, useAnimation } from "framer-motion";
 import { cn } from "@/lib/utils";
 
+type Particle = {
+  id: number;
+  x: number;
+  y: number;
+  size: number;
+  duration: number;
+  delay: number;
+};
+
 export const SparklesCore = (props: {
   id?: string;
   className?: string;
@@ -25,7 +34,7 @@ export const SparklesCore = (props: {
     particleDensity = 120,
   } = props;
   const [init, setInit] = useState(false);
-  const [particles, setParticles] = useState<any[]>([]);
+  const [particles, setParticles] = useState<Particle[]>([]);
 
   useEffect(() => {
     const generateParticles = () => {

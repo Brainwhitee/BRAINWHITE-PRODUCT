@@ -42,7 +42,7 @@ export function ProductReveal() {
               Guided context that scales.
             </h3>
             <p className="text-body text-muted max-w-xl">
-              From environment setup in Week 1, to feature development in Month 1. The first hard question doesn't have to go to a Slack DM.
+              From environment setup in Week 1, to feature development in Month 1. The first hard question doesn&apos;t have to go to a Slack DM.
             </p>
             
             <div className="absolute right-32 top-1/2 -translate-y-1/2 w-96 h-96 border border-white/10 rounded-full flex items-center justify-center">
@@ -59,7 +59,7 @@ export function ProductReveal() {
               Control the flow of knowledge.
             </h3>
             <p className="text-body text-muted max-w-xl">
-              Absolute control over which repositories, documentation, and tools are connected. Define who accesses what, and how it's secured.
+              Absolute control over which repositories, documentation, and tools are connected. Define who accesses what, and how it&apos;s secured.
             </p>
           </div>
 

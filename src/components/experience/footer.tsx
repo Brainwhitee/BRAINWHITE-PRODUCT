@@ -1054,9 +1054,9 @@ export default function DoodleCrewFooter({
         <div className="dcf-brand">
           <NextLink href="/" className="inline-flex items-center gap-3 hover:opacity-80 transition-opacity">
             <Image
-              src="/Brainwhitelogo-transparent.png"
+              src="/brand/brainwhite-logo-light.png"
               alt="BrainWhite"
-              width={140}
+              width={118}
               height={32}
               className="h-7 w-auto object-contain"
             />

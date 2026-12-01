@@ -2,6 +2,13 @@
 
 import { useEffect, useRef, useState } from "react";
 
+interface MermaidApi {
+  initialize: (config: { startOnLoad: boolean; theme: string; securityLevel: string }) => void;
+  render: (id: string, code: string) => Promise<{ svg: string }>;
+}
+
+type MermaidWindow = Window & { mermaid?: MermaidApi };
+
 interface MermaidDiagramProps {
   code: string;
 }
@@ -18,7 +25,8 @@ export default function MermaidDiagram({ code }: MermaidDiagramProps) {
 
     async function loadAndRender() {
       try {
-        if (!(window as any).mermaid) {
+        const mermaidWindow: MermaidWindow = window;
+        if (!mermaidWindow.mermaid) {
           const script = document.createElement("script");
           script.src = "https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js";
           script.async = true;
@@ -32,13 +40,15 @@ export default function MermaidDiagram({ code }: MermaidDiagramProps) {
         if (!isMounted || !ref.current) return;
 
         const id = `mermaid_${Math.random().toString(36).slice(2, 9)}`;
-        (window as any).mermaid?.initialize({
+        mermaidWindow.mermaid?.initialize({
           startOnLoad: false,
           theme: "dark",
           securityLevel: "loose",
         });
 
-        const { svg } = await (window as any).mermaid.render(id, code.trim());
+        const mermaidApi = mermaidWindow.mermaid;
+        if (!mermaidApi) throw new Error("Mermaid failed to initialise");
+        const { svg } = await mermaidApi.render(id, code.trim());
         if (isMounted && ref.current) {
           ref.current.innerHTML = svg;
         }
