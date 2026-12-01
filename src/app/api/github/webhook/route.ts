@@ -1,8 +1,8 @@
-import { after, NextRequest, NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { createHmac, timingSafeEqual } from "crypto";
 import { db } from "@/lib/db";
 import { processGithubEvent } from "@/lib/domain/github";
-import { syncAuto } from "@/lib/analyser/incremental";
+import { PUSH_SYNC_JOB, requestPushSync } from "@/lib/domain/repo-sync";
 import { changeFromPush } from "@/lib/analyser/sync-plan";
 
 // GitHub App / repo webhook receiver. Signature is mandatory in production.
@@ -27,17 +27,33 @@ export async function POST(req: NextRequest) {
   for (const r of repos) results.push(await processGithubEvent(r.orgId, event, payload));
 
   // A push to the branch a repository tracks keeps its knowledge graph fresh: incremental when safe, full sync otherwise.
-  // Runs in the background so GitHub gets its response quickly; progress shows up as a SyncRun on the repo page.
+  // The push only enqueues a durable job per tracking repo (idempotent per repo and commit, scoped to the repo's org).
+  // The sync itself runs in /api/jobs/run, never in this request.
   // OPT-IN: off unless AUTO_SYNC_ON_PUSH=true, so deploying this code never starts syncing (DB writes + GitHub API calls) by surprise.
   if (event === "push" && process.env.AUTO_SYNC_ON_PUSH === "true") {
     const branch = String(payload.ref ?? "").replace("refs/heads/", "");
     const change = changeFromPush(payload);
+    const dedupeKey = req.headers.get("x-github-delivery") ?? "";
+    let queued = false;
     for (const r of repos.filter((x) => x.branch === branch)) {
-      // after() keeps a serverless function alive until the sync finishes (a bare promise can be cut off once the response is sent).
-      // Outside a request (tests) it throws, and we fall back to a plain background promise.
-      const run = () => syncAuto(r.id, change).catch((e) => console.error("[webhook] sync failed", r.location, e));
-      try { after(run); } catch { void run(); }
-      results.push("sync: scheduled");
+      try {
+        const res = await requestPushSync(db, { orgId: r.orgId, repoId: r.id, change, dedupeKey });
+        results.push(res?.created ? "sync: queued" : "sync: already queued");
+        queued ||= !!res?.created;
+      } catch (e) {
+        console.error("[webhook] could not queue sync", e instanceof Error ? e.name : "unknown error");
+        // A non-2xx makes GitHub redeliver; the idempotency key keeps the retry from duplicating jobs.
+        return NextResponse.json({ ok: false, error: "could not queue sync" }, { status: 503 });
+      }
+    }
+    // DEVELOPMENT ONLY: no scheduler locally, so run the due job in this server process. Production relies on /api/jobs/run.
+    if (queued && process.env.NODE_ENV === "development") {
+      const { registerJobHandlers } = await import("@/lib/jobs/handlers/repo-sync");
+      registerJobHandlers();
+      const { runDueJobs } = await import("@/lib/jobs/runner");
+      runDueJobs({ budgetMs: 270_000, maxJobs: 1, types: [PUSH_SYNC_JOB] }).catch((e: unknown) => {
+        console.error("[dev-jobs] run failed", e instanceof Error ? e.name : "unknown error");
+      });
     }
   }
   return NextResponse.json({ ok: true, results });

@@ -43,7 +43,7 @@ Agents: read this before every task and update it when you change anything below
   (30 s doubling to 1 h) and 5 attempts by default, then FAILED.
 - Handlers must be idempotent (at-least-once delivery) and short; split long work into small jobs that record progress. Registered
   handlers (src/lib/jobs/handlers/): `repo.sync` (manual "Sync now" and first sync after connecting a repo; 3 attempts). A sync is bounded
-  by the function `maxDuration`; a repo that needs longer needs chunked import (not done). Webhook-triggered sync still runs inline.
+  by the function `maxDuration`; a repo that needs longer needs chunked import (not done). `repo.push-sync` (GitHub push webhook with AUTO_SYNC_ON_PUSH=true; the webhook only enqueues, one job per repo and commit, 3 attempts). Without CRON_SECRET and a scheduler calling this route, pushes queue but never sync.
   Locally (`NODE_ENV=development`) the action runs the job in-process; in production nothing runs it until a scheduler calls this
   route, and the repo page says so while CRON_SECRET is unset. Not included: UI to list and retry failed jobs.
 ## C. Release checklist (per deploy)

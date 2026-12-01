@@ -2,7 +2,8 @@ import { z } from "zod";
 import { db } from "@/lib/db";
 import { claimRepo, syncRepository } from "@/lib/analyser/pipeline";
 import { PermanentJobError, registerJobHandler, type JobHandler } from "@/lib/jobs/runner";
-import { REPO_SYNC_JOB } from "@/lib/domain/repo-sync";
+import { PUSH_SYNC_JOB, REPO_SYNC_JOB } from "@/lib/domain/repo-sync";
+import { pushSyncHandler } from "@/lib/jobs/handlers/push-sync";
 
 const payloadSchema = z.object({ repositoryId: z.string().min(1).max(200) });
 
@@ -39,4 +40,5 @@ export function registerJobHandlers(): void {
   if (registered) return;
   registered = true;
   registerJobHandler(REPO_SYNC_JOB, repoSyncHandler);
+  registerJobHandler(PUSH_SYNC_JOB, pushSyncHandler);
 }
