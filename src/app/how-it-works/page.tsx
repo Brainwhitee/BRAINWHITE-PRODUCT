@@ -21,11 +21,11 @@ const steps = [
   {
     num: "01",
     title: "Connect Your Organization & Repositories",
-    desc: "Connect your GitHub organization with read-only access. Choose repositories to index, set your team's working days, and configure custom branch triggers.",
+    desc: "Connect your GitHub organization; BrainWhite reads repository contents. Choose repositories to index, set your team's working days, and configure custom branch triggers.",
     bullets: [
-      "OAuth 2.0 or GitHub App read-only permissions",
+      "OAuth 2.0 or GitHub App connection",
       "Per-repository branch tracking (main, master, staging)",
-      "Instant organization workspace provisioning",
+      "Organization workspace created at signup",
     ],
   },
   {
@@ -54,14 +54,14 @@ const steps = [
     desc: "Candidates write real code on feature branches. They build features, fix seeded bugs, and submit pull requests directly to GitHub.",
     bullets: [
       "Real GitHub webhook PR event tracking",
-      "Automated test suite and lint validation",
+      "Pull request status and review tracked from GitHub",
       "AI feedback on architectural adherence before human review",
     ],
   },
   {
     num: "05",
     title: "7-Pillar Telemetry & Executive Reports",
-    desc: "Engineering managers receive real-time telemetry on candidate progress, code hygiene, and readiness scores, complete with weekly progress reports and on-demand slide decks.",
+    desc: "Engineering managers receive reports on candidate progress, code hygiene, and readiness scores, complete with automated weekly digests and slide decks.",
     bullets: [
       "Quantitative 7-pillar developer evaluation",
       "AI-generated weekly executive report summaries",
@@ -201,7 +201,7 @@ export default function HowItWorksPage() {
             href="/signup"
             className="inline-flex items-center justify-center gap-3 w-full sm:w-auto bg-neutral-950 hover:bg-neutral-800 text-white font-bold text-xs uppercase tracking-wider px-8 py-4 rounded-full transition-transform shadow-sm"
           >
-            <span>Start Free Trial</span>
+            <span>Get started</span>
             <ArrowRight className="w-4 h-4" />
           </Link>
           <Link

@@ -139,9 +139,9 @@ export function Menu({ isDashboard: isDashboardProp }: { isDashboard?: boolean }
               <div className="flex items-center justify-between w-full pt-2">
                 <Link href="/" onClick={() => setIsOpen(false)} className="inline-block">
                   <Image
-                    src="/Brainwhitelogo-transparent.png"
+                    src="/brand/brainwhite-logo-light.png"
                     alt="BrainWhite"
-                    width={180}
+                    width={163}
                     height={44}
                     className="h-8 sm:h-10 w-auto object-contain"
                   />

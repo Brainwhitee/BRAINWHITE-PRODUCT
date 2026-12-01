@@ -46,7 +46,7 @@ export function Preloader() {
             {/* Liquid Glass Logo Reveal Component */}
             <div className="w-56 h-36 flex items-center justify-center overflow-hidden rounded-2xl">
               <GlassIconReveal
-                logo="/Brainwhitelogo-transparent.png"
+                logo="/brand/brainwhite-mark-light.png"
                 label="BrainWhite"
                 look="dark"
                 background="#050505"

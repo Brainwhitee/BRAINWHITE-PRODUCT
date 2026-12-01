@@ -17,6 +17,7 @@ const PUBLIC_EXACT_PATHS = new Set([
   "/reset-password",
   // Authenticated by CRON_SECRET inside the route. Exact match, so /api/cron/tick-x or /api/cron/tick/x stay protected.
   "/api/cron/tick",
+  "/book-demo",
 ]);
 
 // Public path prefixes
@@ -26,6 +27,7 @@ const PUBLIC_PREFIXES = [
   "/api/auth",
   "/api/github",
   "/api/support-chat",
+  "/api/book-demo",
   "/api/chat",
 ];
 

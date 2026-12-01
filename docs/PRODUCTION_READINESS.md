@@ -30,6 +30,7 @@ Agents: read this before every task and update it when you change anything below
 | GITHUB_APP_CLIENT_ID / GITHUB_APP_CLIENT_SECRET | yes, to connect a GitHub App installation | GitHub App settings > General (enable user authorization during installation) | installs rejected as unverifiable |
 | Google OAuth id/secret | optional | Google Cloud Console | Google button shows "not configured" |
 | Email provider key (RESEND_API_KEY) | yes | Resend/SMTP | "email not configured" state |
+| DEMO_REQUEST_TO | yes (for /book-demo) | any mailbox you own, e.g. your founders' shared inbox | /book-demo returns 503 "not configured"; no email is sent |
 
 ### Scheduled jobs (cron)
 - Production runs reminders and reports through `GET|POST /api/cron/tick` (vercel.json, every 15 minutes). The

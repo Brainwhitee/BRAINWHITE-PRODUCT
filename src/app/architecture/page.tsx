@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+﻿import type { Metadata } from "next";
 import Link from "next/link";
 import { ArrowRight, Check } from "lucide-react";
 import { ExperienceFooter } from "@/components/experience/footer";
@@ -8,10 +8,10 @@ import { GradientCard } from "@/components/ui/gradient-card";
 
 export const metadata: Metadata = {
   title: "Architecture — The BrainWhite AST & Ingestion Engine",
-  description: "Deterministic graph processing, ephemeral containers, bidirectional AST maps, and an intelligent multi-model failover gateway.",
+  description: "Deterministic graph processing, import and symbol maps, and a multi-provider AI gateway with provider fallback.",
   openGraph: {
     title: "BrainWhite Engine Architecture — Deterministic Graph Processing",
-    description: "Deep dive into AST parsing, bi-directional dependency graphs, and our enterprise inference pipeline.",
+    description: "Deep dive into AST parsing, bi-directional dependency graphs, and our AI gateway.",
     url: "https://brainwhite.com/architecture",
     siteName: "BrainWhite",
     type: "website",
@@ -46,18 +46,16 @@ const pipelineStages = [
   {
     step: "05",
     title: "Intelligent Inference Gateway",
-    desc: "Routes queries across high-throughput inference engines with automated 5,000ms AbortSignal failover to secondary reasoning models.",
+    desc: "Routes queries to the configured AI providers in priority order. Each call has a timeout, and a failed or timed-out call falls through to the next provider or model.",
     iconName: "share",
   },
 ];
 
 const technicalSpecs = [
-  { label: "AST Parsing Speed", value: "~1,200 files/min" },
-  { label: "AI Gateway Latency", value: "< 850ms (Primary)" },
-  { label: "Failover Threshold", value: "5,000ms circuit breaker" },
+  { label: "Provider fallback", value: "Per-call timeout, then next provider" },
   { label: "Database Engine", value: "PostgreSQL Connection Pool" },
   { label: "Token Encryption", value: "AES-256-GCM authenticated" },
-  { label: "Memory Isolation", value: "Ephemeral memory containers" },
+  { label: "Source checkout", value: "Temporary directory, deleted after analysis" },
 ];
 
 export default function ArchitecturePage() {
@@ -76,7 +74,7 @@ export default function ArchitecturePage() {
 
           {/* Subheading - Single Clean Line, No Subheading 2 */}
           <p className="text-base sm:text-lg md:text-xl text-neutral-600 font-sans max-w-2xl leading-relaxed mb-10">
-            A deep dive into how BrainWhite indexes millions of lines of code into actionable symbol graphs, verifies candidate PRs, and routes inference with automated sub-second failover.
+            A deep dive into how BrainWhite indexes a repository into a symbol graph, tracks candidate PRs through GitHub webhooks, and falls back across AI providers when a call fails.
           </p>
 
           <div className="flex flex-col sm:flex-row items-center gap-4 w-full sm:w-auto">
@@ -136,11 +134,11 @@ export default function ArchitecturePage() {
               Engineered for Enterprise Scale
             </h2>
             <p className="text-sm sm:text-base text-neutral-600 leading-relaxed mb-6 font-sans">
-              Built on PostgreSQL connection pooling, asynchronous worker queues, and hardware-accelerated high-throughput inference pipelines. Designed to handle monorepos with hundreds of thousands of lines of code.
+              Built on PostgreSQL. Repository analysis runs in server actions and the GitHub webhook handler, with per-call timeouts on AI providers.
             </p>
             <div className="flex items-center gap-2 font-mono text-xs text-neutral-800">
               <Check className="w-4 h-4 text-neutral-900" />
-              <span>Production tested against repositories up to 500k LOC</span>
+              <span>Analysis runs on a temporary checkout that is deleted afterwards</span>
             </div>
           </div>
 
@@ -162,7 +160,7 @@ export default function ArchitecturePage() {
         <div className="rounded-3xl border border-neutral-200 bg-neutral-50/60 p-8 sm:p-12 shadow-xs relative overflow-hidden">
           <div className="mb-8 pb-6 border-b border-neutral-200">
             <span className="text-xs font-mono uppercase tracking-widest text-neutral-500 block mb-1 font-medium">
-              Failover Architecture
+              Provider Fallback
             </span>
             <h3 className="text-2xl sm:text-3xl font-black tracking-tight text-neutral-950">
               Multi-Provider Intelligent Gateway
@@ -176,12 +174,12 @@ export default function ArchitecturePage() {
                 Primary High-Throughput Engine
               </div>
               <p className="text-neutral-600 mb-4 leading-relaxed font-sans text-sm">
-                Fast conversational pair-programming and code snippet explanations. Instant response times under 900ms.
+                Fast conversational answers and code snippet explanations, using a smaller model.
               </p>
               <div className="space-y-1.5 text-neutral-500 font-sans text-xs">
                 <div>• High-context code reasoning &amp; symbol lookups</div>
-                <div>• Ultra-fast micro completions for interactive terminal tasks</div>
-                <div>• Hardware-accelerated execution for sub-second latency</div>
+                <div>• Short interactive answers</div>
+                <div>• Chosen for chat tasks when its key is configured</div>
               </div>
             </div>
 
@@ -194,9 +192,9 @@ export default function ArchitecturePage() {
                 Deep architectural analysis, multi-week progress report generation, and automated fallback if primary encounters limits.
               </p>
               <div className="space-y-1.5 text-neutral-500 font-sans text-xs">
-                <div>• 1M+ token repository window for full repo AST context</div>
+                <div>• Retrieval over symbol-graph chunks with file and line citations</div>
                 <div>• Deep synthesis and executive cohort report generation</div>
-                <div>• 5,000ms automated circuit breaker and failover trigger</div>
+                <div>• Takes over when the previous provider fails or times out</div>
               </div>
             </div>
           </div>
@@ -216,7 +214,7 @@ export default function ArchitecturePage() {
             href="/signup"
             className="inline-flex items-center justify-center gap-3 w-full sm:w-auto bg-neutral-950 hover:bg-neutral-800 text-white font-bold text-xs uppercase tracking-wider px-8 py-4 rounded-full transition-transform shadow-sm"
           >
-            <span>Start Free Trial</span>
+            <span>Get started</span>
             <ArrowRight className="w-4 h-4" />
           </Link>
           <Link

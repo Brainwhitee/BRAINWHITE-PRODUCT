@@ -74,3 +74,9 @@ export function cronSecret(): string | null {
   return raw.length >= CRON_SECRET_MIN_LENGTH ? raw : null;
 }
 export const isCronConfigured = () => cronSecret() !== null;
+// Inbox that receives public "book a demo" requests. Null = not configured (the route then
+// answers with an honest "not configured" error instead of pretending the request was sent).
+export function demoRequestRecipient(): string | null {
+  const parsed = z.string().trim().email().safeParse(process.env.DEMO_REQUEST_TO);
+  return parsed.success ? parsed.data : null;
+}

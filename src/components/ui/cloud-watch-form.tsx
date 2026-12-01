@@ -71,7 +71,6 @@ export default function CloudWatchForm({ className }: CloudWatchFormProps) {
         teamSize,
         techStack,
         notes,
-        recipient: "partnerbrainwhite@gmail.com",
         timestamp: new Date().toISOString()
       };
 
@@ -194,7 +193,7 @@ export default function CloudWatchForm({ className }: CloudWatchFormProps) {
               </div>
 
               <div className="font-chalk text-lg text-neutral-700 leading-snug">
-                Your partnership intake has been transparently routed directly to our dedicated founder inbox:
+                Your partnership intake has been received.
               </div>
 
               <div className="bg-neutral-100/80 border border-neutral-200 px-3 py-2 rounded-lg font-mono text-neutral-900 text-center select-all text-xs sm:text-sm tracking-wide font-medium">
@@ -381,7 +380,7 @@ export default function CloudWatchForm({ className }: CloudWatchFormProps) {
             {/* Chalk Footer Note */}
             <div className="text-center pt-1">
               <span className="font-chalk text-base sm:text-lg text-neutral-500 font-normal">
-                ⤷ routed directly to <span className="text-neutral-900 font-medium underline select-all">partnerbrainwhite@gmail.com</span> · zero spam guaranteed
+                ⤷ we reply personally to every request · zero spam guaranteed
               </span>
             </div>
           </form>
