@@ -5,9 +5,8 @@ import { runDueJobs } from "@/lib/jobs/runner";
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
 
-// Durable job runner entry point. Authenticated only by CRON_SECRET (middleware lets this exact path through
-// without a session). Starts no new job in the last ~30s of the budget; a job cut off by a platform timeout is
-// taken over by the next invocation once its lease expires.
+// Durable job runner entry point, authenticated only by CRON_SECRET (middleware lets this exact path through).
+// No new job starts in the last ~30s of the budget; a job cut off by a timeout is taken over once its lease expires.
 const BUDGET_MS = 270_000;
 const MAX_JOBS = 20;
 

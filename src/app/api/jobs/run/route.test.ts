@@ -15,84 +15,74 @@ vi.mock("@/lib/jobs/runner", async (orig) => {
 });
 
 const SECRET = "a".repeat(40);
-const req = (method: "GET" | "POST", headers: Record<string, string> = {}) =>
-  new Request("http://localhost/api/jobs/run", { method, headers });
+const handlers = { GET, POST };
+const call = (method: "GET" | "POST", headers: Record<string, string> = {}) =>
+  handlers[method](new Request("http://localhost/api/jobs/run", { method, headers }));
 const bearer = (s: string) => ({ authorization: `Bearer ${s}` });
 
 let saved: string | undefined;
-beforeEach(() => {
+let orgId: string;
+beforeEach(async () => {
   saved = process.env.CRON_SECRET;
   process.env.CRON_SECRET = SECRET;
+  orgId = (await testDb.organisation.create({ data: { name: "R", slug: `route-${Date.now()}-${Math.random().toString(36).slice(2, 8)}` } })).id;
 });
-afterEach(() => {
+afterEach(async () => {
   if (saved === undefined) delete process.env.CRON_SECRET;
   else process.env.CRON_SECRET = saved;
+  await testDb.organisation.delete({ where: { id: orgId } }); // jobs cascade
   vi.restoreAllMocks();
 });
 
-describe("/api/jobs/run", () => {
-  for (const [name, handler] of [["GET", GET], ["POST", POST]] as const) {
-    it(`${name}: missing or wrong bearer -> 401, no job runs`, async () => {
-      const org = await testDb.organisation.create({ data: { name: "R", slug: `route-${name}-${Date.now()}` } });
-      try {
-        const { job } = await enqueueJob(testDb, { orgId: org.id, type: TYPE, idempotencyKey: `auth-${name}` });
-        expect((await handler(req(name))).status).toBe(401);
-        expect((await handler(req(name, bearer("b".repeat(40))))).status).toBe(401);
-        expect((await handler(req(name, { cookie: "pd_session=anything" }))).status).toBe(401);
-        expect((await testDb.job.findUniqueOrThrow({ where: { id: job.id } })).status).toBe("QUEUED");
-      } finally {
-        await testDb.organisation.delete({ where: { id: org.id } });
-      }
-    });
-  }
+const enqueue = async () => (await enqueueJob(testDb, { orgId, type: TYPE, idempotencyKey: "k" })).job;
 
-  it("503 when CRON_SECRET is unset or too short", async () => {
-    delete process.env.CRON_SECRET;
-    expect((await GET(req("GET", bearer("")))).status).toBe(503);
-    process.env.CRON_SECRET = "short";
-    expect(await (await POST(req("POST", bearer("short")))).json()).toEqual({ ok: false });
-    expect((await POST(req("POST", bearer("short")))).status).toBe(503);
-  });
+describe("/api/jobs/run auth", () => {
+  const cases: [string, Record<string, string>, number, string | undefined][] = [
+    ["no header", {}, 401, SECRET],
+    ["wrong secret", bearer("b".repeat(40)), 401, SECRET],
+    ["session cookie only", { cookie: "pd_session=anything" }, 401, SECRET],
+    ["secret unset", bearer(""), 503, undefined],
+    ["secret too short", bearer("short"), 503, "short"],
+  ];
+  it.each(cases.flatMap(([n, h, s, env]) => (["GET", "POST"] as const).map((m) => [m, n, h, s, env] as const)))(
+    "%s with %s: rejected with %i and no job runs",
+    async (method, _name, headers, status, env) => {
+      if (env === undefined) delete process.env.CRON_SECRET;
+      else process.env.CRON_SECRET = env;
+      const job = await enqueue();
+      const res = await call(method, headers);
+      expect(res.status).toBe(status);
+      expect(await res.json()).toEqual({ ok: false });
+      expect((await testDb.job.findUniqueOrThrow({ where: { id: job.id } })).status).toBe("QUEUED");
+    },
+  );
 
   it("with an empty registry returns ok with zero processed and leaves due jobs QUEUED", async () => {
-    const org = await testDb.organisation.create({ data: { name: "R", slug: `route-empty-${Date.now()}` } });
-    try {
-      const { job } = await enqueueJob(testDb, { orgId: org.id, type: TYPE, idempotencyKey: "empty" });
-      const res = await POST(req("POST", bearer(SECRET)));
-      expect(res.status).toBe(200);
-      expect(await res.json()).toEqual({ ok: true, claimed: 0, succeeded: 0, failed: 0, leaseLost: 0, stopped: "idle" });
-      expect(await testDb.job.findUniqueOrThrow({ where: { id: job.id } })).toMatchObject({ status: "QUEUED", attempts: 0 });
-    } finally {
-      await testDb.organisation.delete({ where: { id: org.id } });
-    }
+    const job = await enqueue();
+    const res = await call("POST", bearer(SECRET));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true, claimed: 0, succeeded: 0, failed: 0, leaseLost: 0, stopped: "idle" });
+    expect(await testDb.job.findUniqueOrThrow({ where: { id: job.id } })).toMatchObject({ status: "QUEUED", attempts: 0 });
   });
 
   it("with the correct secret runs a due job and reports the summary", async () => {
-    const org = await testDb.organisation.create({ data: { name: "R", slug: `route-ok-${Date.now()}` } });
-    try {
-      const { job } = await enqueueJob(testDb, { orgId: org.id, type: TYPE, idempotencyKey: "ok" });
-      registerJobHandler(TYPE, async () => {});
-      const res = await POST(req("POST", bearer(SECRET)));
-      expect(res.status).toBe(200);
-      expect(await res.json()).toMatchObject({ ok: true, claimed: 1, succeeded: 1, stopped: "idle" });
-      expect((await testDb.job.findUniqueOrThrow({ where: { id: job.id } })).status).toBe("SUCCEEDED");
-    } finally {
-      await testDb.organisation.delete({ where: { id: org.id } });
-    }
+    const job = await enqueue();
+    registerJobHandler(TYPE, async () => {});
+    const res = await call("GET", bearer(SECRET));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ ok: true, claimed: 1, succeeded: 1, stopped: "idle" });
+    expect((await testDb.job.findUniqueOrThrow({ where: { id: job.id } })).status).toBe("SUCCEEDED");
   });
 });
 
 describe("middleware path handling", () => {
-  const run = (path: string) => middleware(new NextRequest(`http://localhost${path}`));
+  const loc = (path: string) => middleware(new NextRequest(`http://localhost${path}`)).headers.get("location");
 
   it("lets the exact runner path through without a session", () => {
-    expect(run("/api/jobs/run").headers.get("location")).toBeNull();
-    expect(run("/api/jobs/run/").headers.get("location")).toBeNull();
+    expect([loc("/api/jobs/run"), loc("/api/jobs/run/")]).toEqual([null, null]);
   });
 
-  it("keeps sibling and nested paths protected", () => {
-    for (const p of ["/api/jobs/run-evil", "/api/jobs/runx", "/api/jobs/run/x", "/api/jobs", "/api/jobs/other"]) {
-      expect(run(p).headers.get("location")).toContain("/login");
-    }
+  it.each(["/api/jobs/run-evil", "/api/jobs/runx", "/api/jobs/run/x", "/api/jobs", "/api/jobs/other"])("keeps %s protected", (p) => {
+    expect(loc(p)).toContain("/login");
   });
 });
