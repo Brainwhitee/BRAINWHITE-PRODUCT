@@ -19,7 +19,10 @@ export default async function Outline({ params }: { params: Promise<{ assignment
 
   return (
     <Shell user={me}>
-      <h1 className="text-xl font-semibold">{a.path.title}</h1>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <h1 className="text-xl font-semibold">{a.path.title}</h1>
+        <Link href={`/learn/${a.id}/evidence`} className="text-sm font-medium text-slate-950 underline">Mission evidence</Link>
+      </div>
       <p className="mb-4 text-sm text-slate-500">{p.pct}% complete · started {a.startDate.toDateString()}</p>
       {a.path.sections.map((s) => (
         <section key={s.id} className="mb-4 rounded-lg border bg-white p-4">

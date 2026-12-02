@@ -60,6 +60,10 @@ async function notifyMember(tx: DbClient, orgId: string, userId: string, title: 
   if (await tx.user.findFirst({ where: { id: userId, orgId }, select: { id: true } })) await notify(userId, title, body, tx);
 }
 
+// Owners/managers, or the assignment's reviewer. Never the learner on their own evidence.
+const mayReview = (me: MissionActor, ev: { learnerId: string; assignment: { mentorId: string | null }; mission: { mentorId: string } }) =>
+  me.id !== ev.learnerId && (can(me.role, "missions:manage") || me.id === reviewerIdFor(ev.assignment, ev.mission));
+
 const isP2002 = (e: unknown) => e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002";
 
 // Learner submits (or, after a revision request, resubmits) evidence for a mission of their own assignment.
@@ -125,8 +129,7 @@ export async function decideEvidence(client: DbClient, me: MissionActor, evidenc
     },
   });
   if (!ev) return fail("not_found", "Submission not found");
-  const allowed = can(me.role, "missions:manage") || me.id === reviewerIdFor(ev.assignment, ev.mission);
-  if (!allowed || me.id === ev.learnerId) return fail("forbidden", "You cannot review this submission");
+  if (!mayReview(me, ev)) return fail("forbidden", "You cannot review this submission");
   if (ev.decision) return fail("conflict", "This submission has already been reviewed");
   const p = decisionInputSchema.safeParse(input);
   if (!p.success) return fail("invalid", p.error.issues[0]?.message ?? "Check the decision");
@@ -162,4 +165,75 @@ export async function decideEvidence(client: DbClient, me: MissionActor, evidenc
     if (isP2002(e)) return fail("conflict", "This submission has already been reviewed");
     throw e;
   }
+}
+
+
+// ---------- Reads for the learner and review screens ----------
+
+const historySelect = {
+  id: true, version: true, prUrl: true, explanation: true, submittedAt: true,
+  decision: { select: { outcome: true, reason: true, criteria: true, decidedAt: true } },
+} satisfies Prisma.MissionEvidenceSelect;
+export type EvidenceVersion = Prisma.MissionEvidenceGetPayload<{ select: typeof historySelect }>;
+
+export function parseCriterionResults(raw: string): CriterionResult[] {
+  try {
+    const v: unknown = JSON.parse(raw);
+    return decisionInputSchema.shape.criteria.safeParse(v).data ?? [];
+  } catch {
+    return [];
+  }
+}
+
+// The learner's missions for one of their assignments: pinned versions they started, and published ones not started yet.
+export async function learnerMissions(client: DbClient, me: MissionActor, assignmentId: string) {
+  const a = await client.assignment.findFirst({ where: { id: assignmentId, orgId: me.orgId, userId: me.id }, select: { pathId: true } });
+  if (!a) return fail("not_found", "Assignment not found");
+  const evidence = await client.missionEvidence.findMany({
+    where: { orgId: me.orgId, assignmentId }, orderBy: { version: "desc" }, take: 200, select: { ...historySelect, missionId: true, lineageId: true },
+  });
+  const missions = await client.mission.findMany({
+    where: {
+      orgId: me.orgId, pathId: a.pathId,
+      OR: [{ id: { in: evidence.map((e) => e.missionId) } }, { status: "PUBLISHED", lineageId: { notIn: evidence.map((e) => e.lineageId) } }],
+    },
+    include: { criteria: { orderBy: { order: "asc" } }, repo: { select: { location: true, source: true } } },
+    orderBy: { createdAt: "asc" }, take: 50,
+  });
+  return { ok: true as const, value: missions.map((m) => ({ mission: m, history: evidence.filter((e) => e.missionId === m.id) })) };
+}
+
+// One submission with its mission rubric and the whole version history, for its reviewer.
+export async function getEvidenceForReview(client: DbClient, me: MissionActor, evidenceId: string) {
+  const ev = await client.missionEvidence.findFirst({
+    where: { id: evidenceId, orgId: me.orgId },
+    select: {
+      ...historySelect, learnerId: true, assignmentId: true, lineageId: true, assignment: { select: { mentorId: true } },
+      mission: { include: { criteria: { orderBy: { order: "asc" } }, repo: { select: { location: true } } } },
+    },
+  });
+  if (!ev) return fail("not_found", "Submission not found");
+  if (!mayReview(me, ev)) return fail("forbidden", "You cannot review this submission");
+  const [history, learner] = await Promise.all([
+    client.missionEvidence.findMany({ where: { orgId: me.orgId, assignmentId: ev.assignmentId, lineageId: ev.lineageId }, orderBy: { version: "desc" }, take: 50, select: historySelect }),
+    client.user.findFirst({ where: { id: ev.learnerId, orgId: me.orgId }, select: { name: true } }),
+  ]);
+  const latest = history[0]?.version === ev.version;
+  return { ok: true as const, value: { evidence: ev, history, learnerName: learner?.name ?? "Unknown learner", latest } };
+}
+
+// Submissions waiting for a decision: all in the org for owners/managers, otherwise the ones this mentor reviews.
+export async function reviewQueue(client: DbClient, me: MissionActor) {
+  if (!can(me.role, "missions:view")) return [];
+  const mine: Prisma.MissionEvidenceWhereInput = {
+    OR: [{ assignment: { mentorId: me.id } }, { assignment: { mentorId: null }, mission: { mentorId: me.id } }],
+  };
+  const rows = await client.missionEvidence.findMany({
+    where: { orgId: me.orgId, decision: { is: null }, learnerId: { not: me.id }, ...(can(me.role, "missions:manage") ? {} : mine) },
+    orderBy: { submittedAt: "asc" }, take: 50,
+    select: { id: true, version: true, submittedAt: true, learnerId: true, mission: { select: { title: true } } },
+  });
+  const names = await client.user.findMany({ where: { orgId: me.orgId, id: { in: rows.map((r) => r.learnerId) } }, select: { id: true, name: true } });
+  const nameOf = new Map(names.map((u) => [u.id, u.name]));
+  return rows.map((r) => ({ ...r, learnerName: nameOf.get(r.learnerId) ?? "Unknown learner" }));
 }
