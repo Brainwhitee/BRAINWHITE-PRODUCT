@@ -30,6 +30,7 @@ model Organisation {
   slideDecks   SlideDeck[]
   jobs         Job[]
   missions     Mission[]
+  missionEvidence MissionEvidence[]
 }
 
 // role: OWNER | MANAGER | MENTOR | CANDIDATE
@@ -355,6 +356,7 @@ model Mission {
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
   criteria        MissionCriterion[]
+  evidence        MissionEvidence[]
 
   @@unique([lineageId, version])
   @@index([orgId, status])
@@ -373,6 +375,44 @@ model MissionCriterion {
   order     Int     @default(0)
 
   @@index([missionId])
+  @@index([orgId])
+}
+
+// A learner's submission for one pinned mission version. Never updated: a resubmission after a revision request
+// is a new row with version + 1 in the same (assignmentId, lineageId) chain. See docs/plans/2026-12-02-mission-evidence.md.
+model MissionEvidence {
+  id           String   @id @default(cuid())
+  orgId        String
+  org          Organisation @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  assignmentId String
+  assignment   Assignment @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+  missionId    String   // the pinned mission version row
+  mission      Mission  @relation(fields: [missionId], references: [id], onDelete: Cascade)
+  lineageId    String   // Mission.lineageId, copied so the chain is unique per mission and not per version
+  learnerId    String
+  version      Int
+  prUrl        String
+  explanation  String
+  submittedAt  DateTime @default(now())
+  decision     MissionDecision?
+
+  @@unique([assignmentId, lineageId, version])
+  @@index([orgId, submittedAt])
+  @@index([missionId])
+}
+
+// outcome: ACCEPTED | REVISION_REQUESTED. criteria: JSON [{ criterionId, met, note }] covering the mission's rubric.
+model MissionDecision {
+  id         String   @id @default(cuid())
+  orgId      String
+  evidenceId String   @unique
+  evidence   MissionEvidence @relation(fields: [evidenceId], references: [id], onDelete: Cascade)
+  reviewerId String
+  outcome    String
+  reason     String   @default("")
+  criteria   String   @default("[]")
+  decidedAt  DateTime @default(now())
+
   @@index([orgId])
 }
 
@@ -432,6 +472,7 @@ model Assignment {
   tasks       TaskAssignment[]
   reports     Report[]
   feedback    MentorFeedback[]
+  missionEvidence MissionEvidence[]
 
   @@index([orgId])
   @@index([userId])
