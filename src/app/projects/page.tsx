@@ -13,7 +13,6 @@ import {
   ExternalLink,
   ShieldCheck,
   KeyRound,
-  CheckCircle2,
   Unlink,
 } from "lucide-react";
 
@@ -68,17 +67,14 @@ export default async function Projects({ searchParams }: ProjectsProps) {
 
       {/* Installation Success Banner */}
       {justInstalled && (
-        <div className="mb-6 flex items-center justify-between rounded-xl border border-emerald-200 bg-emerald-50/70 px-4 py-3 text-xs text-emerald-900 shadow-2xs">
-          <div className="flex items-center gap-2">
-            <CheckCircle2 className="size-4 text-emerald-600 shrink-0" />
-            <span className="font-medium">
-              BrainWhite GitHub App successfully installed! Repositories in your organization can now be synchronized.
-            </span>
-          </div>
-          <Link href="/projects" className="font-semibold text-emerald-700 hover:text-emerald-950 underline underline-offset-2">
+        <p role="status" className="mb-6 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-950">
+          <span className="font-medium">
+            BrainWhite GitHub App installed. Repositories in your organization can now be synchronized.
+          </span>
+          <Link href="/projects" className="font-semibold text-slate-500 hover:text-slate-950 underline underline-offset-2">
             Dismiss
           </Link>
-        </div>
+        </p>
       )}
 
       {installError && (
@@ -129,27 +125,24 @@ export default async function Projects({ searchParams }: ProjectsProps) {
                 href={installUrl}
                 className="inline-flex items-center justify-center gap-2 rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-black transition-colors shadow-2xs"
               >
-                <ShieldCheck className="size-3.5 text-emerald-400" />
+                <ShieldCheck className="size-3.5" />
                 <span>Connect GitHub Organization</span>
               </a>
             )}
           </div>
 
           <div className="pt-4 flex flex-col md:flex-row md:items-center justify-between gap-4">
-            <div className="flex items-center gap-3">
-              <div className={`size-2.5 rounded-full ${org.githubInstallationId ? "bg-emerald-500 ring-4 ring-emerald-100" : "bg-amber-400 ring-4 ring-amber-100"}`} />
-              <div>
-                <p className="text-xs font-bold text-slate-900">
-                  {org.githubInstallationId
-                    ? `Connected: ${org.githubOrgName || "Installed Organization"} (Installation #${org.githubInstallationId})`
-                    : "No GitHub App Installed"}
-                </p>
-                <p className="text-[11px] text-slate-500">
-                  {org.githubInstallationId
-                    ? "Automatic multi-tenant access tokens are generated on-demand."
-                    : "Install the BrainWhite GitHub App for seamless 1-click access to private repositories."}
-                </p>
-              </div>
+            <div>
+              <p className="text-xs font-bold text-slate-900">
+                {org.githubInstallationId
+                  ? `Connected: ${org.githubOrgName || "Installed Organization"} (Installation #${org.githubInstallationId})`
+                  : "No GitHub App Installed"}
+              </p>
+              <p className="text-xs text-slate-500">
+                {org.githubInstallationId
+                  ? "Automatic multi-tenant access tokens are generated on-demand."
+                  : "Install the BrainWhite GitHub App for seamless 1-click access to private repositories."}
+              </p>
             </div>
 
             {/* Manual PAT Fallback Section */}
@@ -160,7 +153,7 @@ export default async function Projects({ searchParams }: ProjectsProps) {
                   <span>{org.githubTokenEnc ? "Custom PAT Active (Edit)" : "Use Personal Access Token"}</span>
                 </summary>
                 <div className="mt-3 p-3 bg-slate-50 border border-slate-200 rounded-xl w-80 shadow-md">
-                  <p className="text-[11px] text-slate-500 mb-2">
+                  <p className="text-xs text-slate-500 mb-2">
                     Fallback token for private repositories when a GitHub App cannot be installed. Leave blank to clear.
                   </p>
                   <ActionForm action={saveCustomGithubPat} submit={org.githubTokenEnc ? "Update PAT" : "Save PAT"}>

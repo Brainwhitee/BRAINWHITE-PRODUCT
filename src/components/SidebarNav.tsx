@@ -56,7 +56,7 @@ export function SidebarNav({ items }: { items: NavItemConfig[] }) {
 
   return (
     <div className="space-y-1">
-      <div className="px-3 py-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+      <div className="px-3 py-1.5 text-xs font-semibold text-slate-500">
         Main Navigation
       </div>
 
@@ -72,6 +72,7 @@ export function SidebarNav({ items }: { items: NavItemConfig[] }) {
           <Link
             key={item.href}
             href={item.href}
+            aria-current={isActive ? "page" : undefined}
             className={`group flex items-center justify-between px-3 py-2.5 rounded-xl text-sm font-medium transition-all duration-150 ${
               isActive
                 ? "bg-black text-white shadow-xs font-semibold"
@@ -86,9 +87,6 @@ export function SidebarNav({ items }: { items: NavItemConfig[] }) {
               />
               <span>{item.label}</span>
             </div>
-            {isActive && (
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
-            )}
           </Link>
         );
       })}

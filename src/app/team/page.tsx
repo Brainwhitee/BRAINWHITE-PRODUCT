@@ -70,7 +70,7 @@ export default async function Team() {
 
         <div className="overflow-x-auto">
           <table className="w-full text-left text-sm">
-            <thead className="bg-slate-50/80 text-[11px] font-bold uppercase tracking-wider text-slate-500 border-b border-slate-100">
+            <thead className="bg-slate-50/80 text-xs font-bold uppercase tracking-wider text-slate-500 border-b border-slate-100">
               <tr>
                 <th className="px-4 py-3.5">Member</th>
                 <th className="px-4 py-3.5">Email</th>
@@ -144,7 +144,7 @@ export default async function Team() {
                         <input type="hidden" name="id" value={m.id} />
                         <button
                           className={`text-xs font-semibold hover:underline cursor-pointer ${
-                            m.status === "ACTIVE" ? "text-red-600" : "text-emerald-700"
+                            m.status === "ACTIVE" ? "text-red-600" : "text-slate-950"
                           }`}
                         >
                           {m.status === "ACTIVE" ? "Deactivate" : "Reactivate"}
@@ -170,7 +170,7 @@ export default async function Team() {
 
         <div className="overflow-x-auto">
           <table className="w-full text-left text-sm">
-            <thead className="bg-slate-50/80 text-[11px] font-bold uppercase tracking-wider text-slate-500 border-b border-slate-100">
+            <thead className="bg-slate-50/80 text-xs font-bold uppercase tracking-wider text-slate-500 border-b border-slate-100">
               <tr>
                 <th className="px-4 py-3.5">Email</th>
                 <th className="px-4 py-3.5">Assigned Role</th>

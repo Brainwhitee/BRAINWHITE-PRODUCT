@@ -129,7 +129,7 @@ export default async function Learn() {
 
                 {upcoming.length > 0 && (
                   <div className="mt-3 pt-3 border-t border-slate-100">
-                    <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1.5 flex items-center gap-1.5">
+                    <div className="text-xs font-semibold text-slate-500 mb-1.5 flex items-center gap-1.5">
                       <Clock className="size-3.5" />
                       <span>Upcoming Deadlines</span>
                     </div>
@@ -139,7 +139,7 @@ export default async function Learn() {
                           <Link className="font-medium text-slate-800 hover:underline truncate max-w-[240px]" href={`/tasks/${t.id}`}>
                             {t.task.title}
                           </Link>
-                          <span className="text-slate-500 text-[11px]">
+                          <span className="text-slate-500">
                             due {t.dueAt.toLocaleDateString("en-US", { month: "short", day: "numeric" })}
                           </span>
                         </li>

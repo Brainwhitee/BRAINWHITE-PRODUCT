@@ -66,15 +66,15 @@ export default async function RepoPage({ params }: { params: Promise<{ id: strin
           <div className="mb-1 font-medium flex items-center gap-2 flex-wrap">
             <span>Status: {repo.syncStatus}{running && ` — ${run.progress}…`}</span>
             {isStalled && (
-              <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-semibold bg-amber-100 text-amber-800">
+              <span className="text-xs font-semibold text-slate-950">
                 Stalled: click Restart Sync above to resume
               </span>
             )}
           </div>
           {run.error && <p className="text-red-600">{run.error}</p>}
           <p className="text-slate-600">
-            {run.filesSeen} files seen · {run.filesParsed} parsed · {run.filesSkipped} skipped · {run.secretsRedacted} secrets redacted · {run.summariesGenerated} LLM summaries
-            {!isAiConfigured() && " (no AI key set: heuristic summaries)"}
+            {run.filesSeen} files seen · {run.filesParsed} parsed · {run.filesSkipped} skipped · {run.secretsRedacted} secrets redacted · {run.summariesGenerated} AI summaries
+            {!isAiConfigured() && " (AI summaries not configured: summaries are built from code structure)"}
           </p>
           {langs.length > 0 && <p className="text-slate-600">Languages: {langs.map(([l, n]) => `${l} ${n}`).join(" · ")}</p>}
         </section>
@@ -106,9 +106,9 @@ export default async function RepoPage({ params }: { params: Promise<{ id: strin
                 <li key={c.id} className="py-2">
                   <div className="flex items-center gap-2">
                     <span className="font-medium">{c.title}</span>
-                    <span className="rounded bg-slate-100 px-1.5 text-xs">{c.difficulty.toLowerCase()}</span>
+                    <span className="text-xs text-slate-500">{c.difficulty.toLowerCase()}</span>
                     <span className="text-xs text-slate-500">~{c.estMinutes} min</span>
-                    {c.status !== "ACTIVE" && <span className="rounded bg-amber-100 px-1.5 text-xs text-amber-800">{c.status.toLowerCase()}</span>}
+                    {c.status !== "ACTIVE" && <span className="text-xs font-semibold text-slate-950">{c.status.toLowerCase()}</span>}
                   </div>
                   <div className="text-xs text-slate-500">{c.filePath}:{c.startLine}-{c.endLine}</div>
                   <p className="text-slate-600">{c.summary}</p>
