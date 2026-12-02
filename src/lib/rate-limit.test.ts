@@ -1,10 +1,12 @@
 import { describe, it, expect } from "vitest";
-import { runInTransaction, type TestTransactionClient } from "tests/setup";
+import { runInTransaction, testDb, type TestTransactionClient } from "tests/setup";
 import {
   rateLimit,
   recordLoginFailure,
   clearLoginFailures,
   isLockedOut,
+  reserveLoginAttempt,
+  lockLoginIfExhausted,
 } from "@/lib/rate-limit";
 
 describe("Rate limiting", () => {
@@ -56,6 +58,36 @@ describe("Rate limiting", () => {
       await clearLoginFailures(tx, key);
       locked = await isLockedOut(tx, key);
       expect(locked).toBeNull();
+    });
+  });
+
+  it("reserveLoginAttempt hands out distinct attempt numbers to parallel callers", async () => {
+    const key = `test-reserve-${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
+    try {
+      const slots = await Promise.all(Array.from({ length: 8 }, () => reserveLoginAttempt(testDb, key, 5, 60 * 1000)));
+      const granted = slots.flatMap((s) => (s.ok ? [s.attempt] : []));
+      expect(granted.sort((a, b) => a - b)).toEqual([1, 2, 3, 4, 5]);
+      expect(slots.filter((s) => !s.ok)).toHaveLength(3);
+    } finally {
+      await testDb.loginAttempt.deleteMany({ where: { key } });
+    }
+  });
+
+  it("lockLoginIfExhausted locks only once the threshold is used, and an expired lock starts a new streak", async () => {
+    await runInTransaction(async (tx: TestTransactionClient) => {
+      const key = `test-reserve-lock-${Date.now()}`;
+      for (let i = 0; i < 4; i++) {
+        expect((await reserveLoginAttempt(tx, key, 5, 60 * 1000)).ok).toBe(true);
+        expect(await lockLoginIfExhausted(tx, key, 5, 60 * 1000)).toBeNull();
+      }
+      expect(await reserveLoginAttempt(tx, key, 5, 60 * 1000)).toEqual({ ok: true, attempt: 5 });
+      expect(await lockLoginIfExhausted(tx, key, 5, 60 * 1000)).not.toBeNull();
+      expect((await reserveLoginAttempt(tx, key, 5, 60 * 1000)).ok).toBe(false);
+
+      await tx.loginAttempt.update({ where: { key }, data: { lockedUntil: new Date(Date.now() - 1000) } });
+      expect(await reserveLoginAttempt(tx, key, 5, 60 * 1000)).toEqual({ ok: true, attempt: 1 });
+      const row = await tx.loginAttempt.findUnique({ where: { key } });
+      expect(row).toMatchObject({ failures: 1, lockedUntil: null });
     });
   });
 
