@@ -8,6 +8,9 @@ import { Shell } from "@/components/Shell";
 import { ActionForm, inputCls } from "@/components/ActionForm";
 import { requestRepoFormAction } from "./actions";
 
+// Per-request: the flag and the session are read at request time, never baked in at build.
+export const dynamic = "force-dynamic";
+
 export default async function OssLandingPage() {
   if (!isOssModeEnabled()) notFound();
   const me = await requireUser();
