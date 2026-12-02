@@ -27,7 +27,8 @@ type Sym = { id: string; name: string; sub: string; start?: number; end?: number
 type Drag = { sx: number; sy: number; ox: number; oy: number; moved: boolean; node: string | null };
 type Link = { from: string; to: string; counts: Record<string, number>; total: number };
 
-export function TreeMap({ repoId, repoName = "repository", assignmentId, height = 660, compact = false }: { repoId: string; repoName?: string; assignmentId?: string; height?: number; compact?: boolean }) {
+// apiBase selects the read path: "/api" (org-scoped, graphAccess) or "/api/oss" (shared public repos).
+export function TreeMap({ repoId, repoName = "repository", assignmentId, height = 660, compact = false, apiBase = "/api" }: { repoId: string; repoName?: string; assignmentId?: string; height?: number; compact?: boolean; apiBase?: "/api" | "/api/oss" }) {
   const [data, setData] = useState<MapData | null>(null);
   const [err, setErr] = useState("");
   const [scope, setScope] = useState<"all" | "path">("all");
@@ -54,12 +55,12 @@ export function TreeMap({ repoId, repoName = "repository", assignmentId, height 
     let live = true;
     setData(null); setErr(""); setSel(null); setSymbols(new Map()); setCode(null);
     const qs = new URLSearchParams({ repoId, level: "full", ...(assignmentId ? { assignmentId } : {}) });
-    fetch(`/api/graph?${qs}`)
+    fetch(`${apiBase}/graph?${qs}`)
       .then(async (r) => (r.ok ? r.json() : Promise.reject(new Error((await r.json().catch(() => ({}))).error ?? r.statusText))))
       .then((d: MapData) => live && setData(d))
       .catch((e: Error) => live && setErr(e.message));
     return () => { live = false; };
-  }, [repoId, assignmentId]);
+  }, [repoId, assignmentId, apiBase]);
 
   useEffect(() => {
     if (!wrap.current) return;
@@ -235,12 +236,12 @@ export function TreeMap({ repoId, repoName = "repository", assignmentId, height 
   // ---------- actions ----------
   const loadSymbols = useCallback(async (fileId: string) => {
     if (symbols.has(fileId)) return;
-    const r = await fetch(`/api/graph?${new URLSearchParams({ repoId, level: "symbol", focus: fileId })}`);
+    const r = await fetch(`${apiBase}/graph?${new URLSearchParams({ repoId, level: "symbol", focus: fileId })}`);
     if (!r.ok) { setSymbols((m) => new Map(m).set(fileId, [])); return; }
     const g = (await r.json()) as GraphData;
     const list = g.nodes.filter((n) => n.kind === "symbol" && !n.outside).map((n) => ({ id: n.id, name: n.label, sub: n.sub ?? "", start: n.startLine, end: n.endLine }));
     setSymbols((m) => new Map(m).set(fileId, list));
-  }, [repoId, symbols]);
+  }, [repoId, symbols, apiBase]);
 
   const toggle = (id: string) => {
     const p = pos(id);
@@ -317,7 +318,7 @@ export function TreeMap({ repoId, repoName = "repository", assignmentId, height 
 
   const openCode = async () => {
     if (!selNode?.fileId) return;
-    const r = await fetch(`/api/code?${new URLSearchParams({ repoId, path: selNode.path })}`);
+    const r = await fetch(`${apiBase}/code?${new URLSearchParams({ repoId, path: selNode.path })}`);
     if (!r.ok) return;
     const all = ((await r.json()) as { content: string }).content.split("\n");
     const s = symById.get(selNode.id)?.sym;
