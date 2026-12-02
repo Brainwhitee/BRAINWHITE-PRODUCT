@@ -12,7 +12,7 @@ Agents: read this before every task and update it when you change anything below
       handle jobs stuck in RUNNING.
 - [x] Demo accounts removed from production; seed only runs in dev. ALLOW_LOCAL_REPOS=false.
 - [x] Fresh ENCRYPTION_KEY and GITHUB_WEBHOOK_SECRET generated for production.
-- [ ] Handout storage on object storage (S3/R2/Vercel Blob), not local disk.
+- [ ] Handout storage on object storage, not local disk. Code done (driver `vercel-blob`, private access, src/lib/storage.ts); needs a **private** Blob store connected to the Vercel project (section B).
 - [x] Automated tests + CI green; error monitoring (e.g. Sentry); structured logging.
 - [ ] Privacy/Terms pages, data export/delete path, backup + restore tested.
 
@@ -30,6 +30,8 @@ Agents: read this before every task and update it when you change anything below
 | Google OAuth id/secret | optional | Google Cloud Console | Google button shows "not configured" |
 | Email provider key (RESEND_API_KEY) | yes | Resend/SMTP | "email not configured" state |
 | DEMO_REQUEST_TO | yes (for /book-demo) | any mailbox you own, e.g. your founders' shared inbox | /book-demo returns 503 "not configured"; no email is sent |
+| STORAGE_DRIVER | no | `vercel-blob` (default in production) or `local` (dev only; refused in production) | unset = `vercel-blob` in production, `local` elsewhere; an unknown value = "File storage is not configured" |
+| BLOB_READ_WRITE_TOKEN | yes (handouts) | Vercel > Storage > Create Blob store (access: Private) > Connect to project; Vercel injects it | handout uploads show "File storage is not configured"; downloads return 503. Existing objects need the same store's token |
 
 ## C. Release checklist (per deploy)
 1. CI green on the PR; CodeRabbit comments resolved.

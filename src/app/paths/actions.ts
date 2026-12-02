@@ -10,7 +10,7 @@ import { createAssignment } from "@/lib/domain/assign";
 import { orgMentorOrNull } from "@/lib/domain/org-refs";
 import { newToken, sha256 } from "@/lib/crypto";
 import { sendEmail } from "@/lib/mailer";
-import { ALLOWED_EXT, MAX_UPLOAD_BYTES, saveFile } from "@/lib/storage";
+import { ALLOWED_EXT, MAX_UPLOAD_BYTES, StorageError, deleteFile, saveFile } from "@/lib/storage";
 import { sectionNote, suggestPath } from "@/lib/domain/path-suggest";
 import { loadSuggestInput } from "@/lib/domain/path-suggest-data";
 import type { FormState } from "../actions";
@@ -191,10 +191,18 @@ export async function uploadHandout(_: FormState, fd: FormData): Promise<FormSta
   const bytes = Buffer.from(await file.arrayBuffer());
   const itemId = String(fd.get("itemId") || "") || null;
   if (itemId && !(await db.pathItem.findFirst({ where: { id: itemId, section: { pathId: path.id } } }))) return { error: "Invalid item" };
+  let storageKey: string;
+  try {
+    storageKey = await saveFile(me.orgId, bytes);
+  } catch (e) {
+    // StorageError messages are user-safe ("File storage is not configured" / "temporarily unavailable")
+    if (e instanceof StorageError) return { error: e.message };
+    throw e;
+  }
   await db.handout.create({
     data: {
       orgId: me.orgId, pathId: path.id, itemId, filename: file.name, mime: file.type || "application/octet-stream",
-      size: file.size, mustRead: fd.get("mustRead") === "on", storageKey: await saveFile(me.orgId, bytes),
+      size: file.size, mustRead: fd.get("mustRead") === "on", storageKey,
       // text is indexed for AI chat; PDF/Office text extraction is a known gap
       extractedText: ext === "txt" || ext === "md" ? bytes.toString("utf8").slice(0, 200_000) : "",
     },
@@ -207,6 +215,10 @@ export async function deleteHandout(fd: FormData) {
   const h = await db.handout.findFirst({ where: { id: String(fd.get("id")), orgId: me.orgId } });
   if (h) {
     await db.handout.delete({ where: { id: h.id } });
+    // row first, then the object: a failed object delete leaves an unreachable orphan, never a broken row
+    await deleteFile(h.orgId, h.storageKey).catch((e: unknown) => {
+      console.error(`[storage] could not delete object for handout ${h.id}:`, e instanceof Error ? e.message : "unknown error");
+    });
     revalidatePath(`/paths/${h.pathId}`);
   }
 }
