@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from "vitest";
 import { randomBytes } from "crypto";
 import type { OrgKind, RepoVisibility } from "@prisma/client";
 import { runInTransaction, testDb, type TestTransactionClient } from "tests/setup";
@@ -22,6 +22,12 @@ async function mkRepo(c: Client, orgId: string, visibility: RepoVisibility, loca
   return c.repository.create({ data: { orgId, projectId: project.id, name: "r", source: "github", location, visibility } });
 }
 
+// The SYSTEM org is a shared singleton that other test files (running in parallel) also use. Create it once,
+// outside any transaction, and never delete it: on CI's fresh database a test-side delete cascades away other
+// files' shared repos mid-run, and a concurrent first insert inside a transaction aborts that transaction.
+beforeAll(async () => {
+  await getOrCreateSystemOrg(testDb);
+});
 beforeEach(() => vi.stubEnv("OSS_MODE_ENABLED", "true"));
 afterEach(() => vi.unstubAllEnvs());
 
@@ -144,16 +150,11 @@ describe("canReadPublicRepo", () => {
 
 describe("getOrCreateSystemOrg", () => {
   it("returns the same single SYSTEM org under concurrent calls", async () => {
-    const existed = await testDb.organisation.findUnique({ where: { slug: SYSTEM_ORG_SLUG } });
-    try {
-      const orgs = await Promise.all(Array.from({ length: 8 }, () => getOrCreateSystemOrg(testDb)));
-      expect(new Set(orgs.map((o) => o.id)).size).toBe(1);
-      expect(orgs[0].kind).toBe("SYSTEM");
-      expect(await testDb.organisation.count({ where: { slug: SYSTEM_ORG_SLUG } })).toBe(1);
-      expect((await getOrCreateSystemOrg(testDb)).id).toBe(orgs[0].id);
-    } finally {
-      if (!existed) await testDb.organisation.deleteMany({ where: { slug: SYSTEM_ORG_SLUG } });
-    }
+    const orgs = await Promise.all(Array.from({ length: 8 }, () => getOrCreateSystemOrg(testDb)));
+    expect(new Set(orgs.map((o) => o.id)).size).toBe(1);
+    expect(orgs[0].kind).toBe("SYSTEM");
+    expect(await testDb.organisation.count({ where: { slug: SYSTEM_ORG_SLUG } })).toBe(1);
+    expect((await getOrCreateSystemOrg(testDb)).id).toBe(orgs[0].id);
   });
 
   it("fails closed if the reserved slug belongs to a non-SYSTEM org", async () => {
@@ -169,7 +170,6 @@ describe("getOrCreateSystemOrg", () => {
 describe("retrieve stays org-scoped", () => {
   it("never returns shared public code to a team, nor team code to a contributor", async () => {
     const word = `zq${tag()}`;
-    const existed = await testDb.organisation.findUnique({ where: { slug: SYSTEM_ORG_SLUG } });
     const system = await getOrCreateSystemOrg(testDb);
     const team = await mkOrg(testDb, "TEAM");
     const personal = await createPersonalOrgForUser(testDb, { displayName: "Contributor" });
@@ -188,7 +188,6 @@ describe("retrieve stays org-scoped", () => {
     } finally {
       await testDb.project.deleteMany({ where: { id: { in: projectIds } } });
       await testDb.organisation.deleteMany({ where: { id: { in: [team.id, personal.id] } } });
-      if (!existed) await testDb.organisation.deleteMany({ where: { id: system.id } });
     }
   });
 });
