@@ -52,32 +52,41 @@ export async function createTask(_: FormState, fd: FormData): Promise<FormState>
   }
   await audit(me.orgId, me.id, "task.created", task.id);
   revalidatePath("/tasks");
+  return {
+    success: true,
+    message: issue.number ? `Task "${task.title}" created and linked to issue #${issue.number}.` : `Task "${task.title}" created.`,
+  };
 }
 
-export async function setBlocked(fd: FormData) {
+export async function setBlocked(_: FormState, fd: FormData): Promise<FormState> {
   const me = await requireUser();
   const ta = await db.taskAssignment.findFirst({ where: { id: String(fd.get("id")), assignment: { userId: me.id } }, include: { assignment: true, task: true } });
-  if (!ta) return;
+  if (!ta) return { error: "Task not found" };
+  let message: string;
   if (ta.status === "BLOCKED") {
     await setTaskStatus(ta.id, "IN_PROGRESS", "Unblocked");
+    message = "Marked as unblocked.";
   } else {
     const reason = String(fd.get("reason") ?? "").slice(0, 500) || "Blocked";
     await db.taskAssignment.update({ where: { id: ta.id }, data: { blockedReason: reason } });
     await setTaskStatus(ta.id, "BLOCKED", reason);
     if (ta.assignment.mentorId) await notify(ta.assignment.mentorId, "Help requested", `${me.name} is blocked on "${ta.task.title}": ${reason}`);
+    message = ta.assignment.mentorId ? "Flagged as blocked. Your mentor has been notified." : "Flagged as blocked.";
   }
   revalidatePath(`/tasks/${ta.id}`);
+  return { success: true, message };
 }
 
-export async function reviewTask(fd: FormData) {
+export async function reviewTask(_: FormState, fd: FormData): Promise<FormState> {
   const me = await requirePermission("members:view");
-  if (!can(me.role, "paths:manage") && me.role !== "MENTOR") return;
+  if (!can(me.role, "paths:manage") && me.role !== "MENTOR") return { error: "Only managers and mentors can review tasks" };
   const ta = await db.taskAssignment.findFirst({ where: { id: String(fd.get("id")), assignment: { orgId: me.orgId } } });
   const verdict = fd.get("verdict") === "approve" ? "DONE" : "CHANGES_REQUESTED";
-  if (!ta) return;
+  if (!ta) return { error: "Task not found" };
   await setTaskStatus(ta.id, verdict, `Manual review by ${me.name}: ${String(fd.get("comment") ?? "")}`);
   await audit(me.orgId, me.id, "task.reviewed", `${ta.id}:${verdict}`);
   revalidatePath(`/tasks/${ta.id}`);
+  return { success: true, message: verdict === "DONE" ? "Task approved." : "Changes requested." };
 }
 
 export async function overridePrScore(fd: FormData) {

@@ -11,7 +11,7 @@ import { createSession, destroySession, homeFor, requirePermission, requireUser 
 import { encrypt, newToken, sha256 } from "@/lib/crypto";
 import { appUrl } from "@/lib/config";
 import { audit } from "@/lib/audit";
-import { notify, sendEmail } from "@/lib/mailer";
+import { isEmailConfigured, notify, sendEmail } from "@/lib/mailer";
 import { rateLimitDb } from "@/lib/rate-limit";
 import { syncRepository } from "@/lib/analyser/pipeline";
 import { createAssignment } from "@/lib/domain/assign";
@@ -151,6 +151,12 @@ export async function inviteMember(_: FormState, fd: FormData): Promise<FormStat
   await issueInvite(db, me.orgId, me.org.name, me.id, me.name, email.data, role.data);
   await audit(me.orgId, me.id, "invite.sent", email.data);
   revalidatePath("/team");
+  return {
+    success: true,
+    message: isEmailConfigured()
+      ? `Invitation sent to ${email.data}.`
+      : `Invitation created for ${email.data}. Email is not configured, so copy the invite link from the list below.`,
+  };
 }
 
 export async function revokeInvite(fd: FormData) {
