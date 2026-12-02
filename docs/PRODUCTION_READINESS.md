@@ -23,6 +23,7 @@ Agents: read this before every task and update it when you change anything below
 | ENCRYPTION_KEY | yes | `openssl rand -hex 32` (exactly 64 hex chars) | app refuses to start (checked in src/instrumentation-node.ts); no fallback key exists. Rotating it makes stored GitHub PATs unreadable, so orgs must re-save them |
 | APP_URL | yes | your production URL | email links break |
 | GITHUB_WEBHOOK_SECRET | yes | you choose, set in GitHub webhook | webhook rejected |
+| SYNC_CHUNK_BUDGET_MS | no | milliseconds, 1000-900000 | 200000: each repo.sync claim works 200 s (always capped by the job runner deadline) |
 | AUTO_SYNC_ON_PUSH | no | set to `true` to enable | off: pushes do not trigger a sync (default, safe on deploy) |
 | GEMINI_API_KEY / GROQ_API_KEY | optional | aistudio.google.com / console.groq.com | "AI not configured" state |
 | GitHub OAuth id/secret | optional | GitHub OAuth app | dev form disabled in prod |
@@ -44,8 +45,12 @@ Agents: read this before every task and update it when you change anything below
 - Handlers must be idempotent (at-least-once delivery) and short; split long work into small jobs that record progress, or
   checkpoint (`ctx.checkpoint(tx, payload)`, committed with the work) and return `CONTINUE_JOB` to re-queue the same job, due now,
   without using up a retry (capped at 1000 claims per job). `ctx.deadline` is the time by which the invocation must return. Registered
-  handlers (src/lib/jobs/handlers/): `repo.sync` (manual "Sync now" and first sync after connecting a repo; 3 attempts). A sync is bounded
-  by the function `maxDuration`; a repo that needs longer needs chunked import (not done). Webhook-triggered sync still runs inline.
+  handlers (src/lib/jobs/handlers/): `repo.sync` (manual "Sync now" and first sync after connecting a repo; 3 failed attempts per import).
+  `repo.sync` is a resumable chunked full import (src/lib/analyser/chunked-import.ts): each claim works for `SYNC_CHUNK_BUDGET_MS`
+  (default 200 s, never past the runner deadline minus 30 s), commits every step with its checkpoint in the job payload, then
+  continues on the next runner call. The SyncRun stays RUNNING across claims; boot-time stale-sync recovery and the incremental
+  sync skip imports a live job owns. A large repo therefore needs the scheduler to call this route repeatedly (every 1-5 min).
+  The source is downloaded again only if the file phase itself spans claims. Webhook-triggered sync still runs inline (single run).
   Locally (`NODE_ENV=development`) the action runs the job in-process; in production nothing runs it until a scheduler calls this
   route, and the repo page says so while CRON_SECRET is unset. Not included: UI to list and retry failed jobs.
 ## C. Release checklist (per deploy)

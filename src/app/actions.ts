@@ -244,9 +244,10 @@ async function queueRepoSync(orgId: string, repoId: string) {
   const queued = await requestRepoSync(db, { orgId, repoId });
   // DEVELOPMENT ONLY: there is no cron locally, so run due sync jobs in this server process. Production relies on a
   // scheduler calling /api/jobs/run (the repo page says so when CRON_SECRET is missing). Never awaited: the sync is long.
-  if (queued?.created && process.env.NODE_ENV === "development") {
+  // Also when the job already existed: a chunked import that ran out of budget continues on the next click.
+  if (queued && process.env.NODE_ENV === "development") {
     registerJobHandlers();
-    runDueJobs({ budgetMs: 270_000, maxJobs: 1, types: [queued.job.type] }).catch((e: unknown) => {
+    runDueJobs({ budgetMs: 270_000, maxJobs: 20, types: [queued.job.type] }).catch((e: unknown) => {
       console.error("[dev-jobs] run failed", e instanceof Error ? e.name : "unknown error");
     });
   }
