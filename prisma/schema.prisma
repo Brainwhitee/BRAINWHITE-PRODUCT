@@ -17,6 +17,7 @@ model Organisation {
   githubOrgName          String?  // Name of connected GitHub org or account
   githubTokenEnc         String?  // Optional encrypted custom PAT fallback
   githubWebhookSecretEnc String?  // Optional encrypted custom webhook secret
+  kind        OrgKind  @default(TEAM)
   createdAt   DateTime @default(now())
   users       User[]
   invitations Invitation[]
@@ -172,7 +173,22 @@ model Project {
   @@index([orgId])
 }
 
+// TEAM = customer org; PERSONAL = one OSS contributor; SYSTEM = owns shared public repos (OSS mode).
+enum OrgKind {
+  TEAM
+  PERSONAL
+  SYSTEM
+}
+
+enum RepoVisibility {
+  PRIVATE
+  PUBLIC_SHARED
+}
+
 // source: "local" (folder path) | "github" (owner/name)
+// Partial unique index `Repository_public_shared_source_location_branch_key` (one shared copy per
+// public repo+branch) lives only in migration 20261202120000_oss_foundation: Prisma cannot model
+// partial unique indexes. Keep it when a future `migrate dev` proposes dropping it.
 model Repository {
   id            String   @id @default(cuid())
   orgId         String
@@ -189,6 +205,9 @@ model Repository {
   languages     String   @default("{}")
   graphCoverage String   @default("{}") // which languages have symbol-level (call) edges, see lib/analyser/edges.ts
   customIgnore  String   @default("")
+  visibility    RepoVisibility @default(PRIVATE)
+  githubRepoId  String? // GitHub's numeric repo id, stable across renames
+  sizeKb        Int? // size reported by GitHub, checked before download
   modules       Module[]
   files         File[]
   syncRuns      SyncRun[]
