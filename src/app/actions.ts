@@ -15,6 +15,7 @@ import { notify, sendEmail } from "@/lib/mailer";
 import { rateLimitDb } from "@/lib/rate-limit";
 import { syncRepository } from "@/lib/analyser/pipeline";
 import { createAssignment } from "@/lib/domain/assign";
+import { findInstallationRepo, listInstallationRepos, repoFullNameSchema } from "@/lib/domain/github-repos";
 import {
   issueEmailVerification,
   signupTx,
@@ -248,8 +249,23 @@ export async function addRepository(_: FormState, fd: FormData): Promise<FormSta
     })
     .safeParse({ ...Object.fromEntries(fd), branch: String(fd.get("branch") || "main") });
   if (!p.success) return { error: "Fill in project name, source and location" };
-  const { projectName, source, location, branch } = p.data;
+  const { projectName, source, branch } = p.data;
+  let { location } = p.data;
   if (source === "local" && process.env.ALLOW_LOCAL_REPOS !== "true") return { error: "Local folders are disabled on this server" };
+  if (source === "github") {
+    const fullName = repoFullNameSchema.safeParse(location);
+    if (!fullName.success) return { error: "Enter the repository as owner/name" };
+    location = fullName.data;
+    const org = await db.organisation.findUniqueOrThrow({ where: { id: me.orgId }, select: { githubInstallationId: true } });
+    if (org.githubInstallationId) {
+      // Re-check against GitHub: the picker list on the page is only a convenience.
+      const listed = await listInstallationRepos(org.githubInstallationId);
+      if (!listed.ok) return { error: "Could not load your GitHub repositories. Try again in a minute." };
+      const match = findInstallationRepo(listed.repos, location);
+      if (!match) return { error: "That repository is not part of your GitHub App installation. Add it in the GitHub installation settings." };
+      location = match.fullName;
+    }
+  }
 
   let project = await db.project.findFirst({ where: { orgId: me.orgId, name: projectName } });
   project ??= await db.project.create({ data: { orgId: me.orgId, name: projectName } });
