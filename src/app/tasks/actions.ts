@@ -9,6 +9,7 @@ import { audit } from "@/lib/audit";
 import { setTaskStatus, processGithubEvent } from "@/lib/domain/github";
 import { createIssueForTask, parseIssueUrl } from "@/lib/domain/issues";
 import { orgRepoOrNull, orgReviewerOrNull } from "@/lib/domain/org-refs";
+import { linkPullRequest } from "@/lib/domain/pr-link";
 import { notify } from "@/lib/mailer";
 import type { FormState } from "../actions";
 
@@ -67,6 +68,14 @@ export async function setBlocked(fd: FormData) {
     if (ta.assignment.mentorId) await notify(ta.assignment.mentorId, "Help requested", `${me.name} is blocked on "${ta.task.title}": ${reason}`);
   }
   revalidatePath(`/tasks/${ta.id}`);
+}
+
+export async function linkMyPullRequest(_: FormState, fd: FormData): Promise<FormState> {
+  const me = await requireUser();
+  const r = await linkPullRequest(me, { id: fd.get("id"), url: fd.get("url") });
+  if (!r.ok) return { error: r.error };
+  revalidatePath(`/tasks/${String(fd.get("id"))}`);
+  return { message: `Linked PR #${r.number}.` };
 }
 
 export async function reviewTask(fd: FormData) {
