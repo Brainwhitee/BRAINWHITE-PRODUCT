@@ -241,7 +241,7 @@ export async function assignPath(_: FormState, fd: FormData): Promise<FormState>
     },
   });
   const link = `${appUrl()}/invite/${token}`;
-  const emailSent = await sendEmail(
+  const { sent: emailSent } = await sendEmail(
     me.orgId, email, `${me.name} invited you to onboard at ${me.org.name}`,
     `You have been assigned "${path.title}", starting ${startDate.toDateString()}.\n${message}\n\nSign up: ${link}`,
   );

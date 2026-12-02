@@ -49,44 +49,66 @@ export function wrapInEmailTemplate(contentHtml: string, title?: string): string
 </html>`;
 }
 
-// Returns true only when the provider accepted the message; false when email is not configured or the send failed.
+const REDACTED = "[redacted]";
+
+// Invite links (/invite/<token>) and token query params (?token=, &token=, &amp;token=) carry
+// single-use credentials. They go to the recipient only and must never be stored or logged.
+export const redactTokens = (s: string) =>
+  s
+    .replace(/(\/invite\/)[^\s"'<>?#&/]+/g, `$1${REDACTED}`)
+    .replace(/((?:[?&]|&amp;)token=)[^&\s"'<>#]+/gi, `$1${REDACTED}`);
+
+// A short, PII-free label for an error. Provider messages can echo recipient addresses, so only
+// the error name/code is logged, never the message or the object itself.
+const errorLabel = (err: unknown): string => {
+  if (err && typeof err === "object") {
+    const e = err as { name?: unknown; code?: unknown };
+    const label = typeof e.code === "string" ? e.code : typeof e.name === "string" ? e.name : "";
+    if (/^[\w.-]{1,64}$/.test(label)) return label;
+  }
+  return "unknown_error";
+};
+
+export type SendEmailResult = { sent: boolean };
+type EmailStatus = "SENT" | "FAILED" | "NOT_CONFIGURED";
+
 export async function sendEmail(
   orgId: string,
   to: string,
   subject: string,
   body: string,
   opts?: { html?: boolean; client?: DbClient }
-): Promise<boolean> {
+): Promise<SendEmailResult> {
   const contentHtml = opts?.html ? body : textToHtml(body);
   const html = wrapInEmailTemplate(contentHtml, subject);
   const client = opts?.client ?? db;
-  const from = getFromEmail();
   const resend = getResend();
-  let delivered = false;
 
-  if (resend) {
-    try {
-      const { error } = await resend.emails.send({
-        from,
-        to,
-        subject,
-        html,
-      });
-      if (error) console.error("[resend] send failed:", error.name, error.message);
-      else delivered = true;
-    } catch (err) {
-      console.error("[resend] send failed:", err);
-    }
+  let status: EmailStatus;
+  if (!resend) {
+    status = "NOT_CONFIGURED";
   } else {
-    console.log(`\n[email] from=${from} to=${to} subject="${subject}"\n${body}\n`);
+    try {
+      const { error } = await resend.emails.send({ from: getFromEmail(), to, subject, html });
+      if (error) {
+        status = "FAILED";
+        console.error(`[mailer] send failed: ${errorLabel(error)}`);
+      } else {
+        status = "SENT";
+      }
+    } catch (err) {
+      status = "FAILED";
+      console.error(`[mailer] send failed: ${errorLabel(err)}`);
+    }
   }
+
   try {
-    await client.emailLog.create({ data: { orgId, to, subject, body } });
+    await client.emailLog.create({ data: { orgId, to, subject, body: redactTokens(body), status } });
   } catch (err) {
-    // Ignore FK errors in tests where org may not exist in this transaction scope
-    console.warn("[mailer] EmailLog create failed (likely test rollback):", (err as Error).message);
+    // The email itself was already handled; a missing log row must not fail the caller.
+    console.warn(`[mailer] EmailLog write failed: ${errorLabel(err)}`);
   }
-  return delivered;
+  return { sent: status === "SENT" };
 }
 
 export async function notify(userId: string, title: string, body: string, client?: DbClient) {

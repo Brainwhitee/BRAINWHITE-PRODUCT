@@ -111,7 +111,10 @@ describe("assignPath", () => {
     expect(res?.inviteLink).toMatch(/^http:\/\/localhost:3000\/invite\/[A-Za-z0-9_-]+$/);
     expect(res?.inviteLink).not.toContain("undefined");
     const log = await testDb.emailLog.findFirst({ where: { orgId: org.id } });
-    expect(log?.body).toContain(res!.inviteLink!);
+    // The emailed body carries the same absolute link; EmailLog stores it with the token redacted.
+    expect(log?.body).toContain("http://localhost:3000/invite/[redacted]");
+    expect(log?.body).not.toContain(res!.inviteLink!);
+    expect(log?.body).not.toContain("undefined");
   });
 
   it("rejects an invalid email without writing anything", async () => {
