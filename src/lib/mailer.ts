@@ -49,27 +49,31 @@ export function wrapInEmailTemplate(contentHtml: string, title?: string): string
 </html>`;
 }
 
+// Returns true only when the provider accepted the message; false when email is not configured or the send failed.
 export async function sendEmail(
   orgId: string,
   to: string,
   subject: string,
   body: string,
   opts?: { html?: boolean; client?: DbClient }
-) {
+): Promise<boolean> {
   const contentHtml = opts?.html ? body : textToHtml(body);
   const html = wrapInEmailTemplate(contentHtml, subject);
   const client = opts?.client ?? db;
   const from = getFromEmail();
   const resend = getResend();
+  let delivered = false;
 
   if (resend) {
     try {
-      await resend.emails.send({
+      const { error } = await resend.emails.send({
         from,
         to,
         subject,
         html,
       });
+      if (error) console.error("[resend] send failed:", error.name, error.message);
+      else delivered = true;
     } catch (err) {
       console.error("[resend] send failed:", err);
     }
@@ -82,6 +86,7 @@ export async function sendEmail(
     // Ignore FK errors in tests where org may not exist in this transaction scope
     console.warn("[mailer] EmailLog create failed (likely test rollback):", (err as Error).message);
   }
+  return delivered;
 }
 
 export async function notify(userId: string, title: string, body: string, client?: DbClient) {

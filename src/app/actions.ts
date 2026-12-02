@@ -24,7 +24,7 @@ import {
   verifyEmailWithToken,
 } from "@/lib/domain/auth";
 
-export type FormState = { error?: string; success?: boolean; home?: string; emailSent?: boolean; message?: string } | undefined;
+export type FormState = { error?: string; success?: boolean; home?: string; emailSent?: boolean; message?: string; inviteLink?: string } | undefined;
 
 // Best-effort client IP for rate limiting (proxy headers first).
 async function clientIp(): Promise<string> {
