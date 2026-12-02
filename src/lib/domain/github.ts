@@ -117,6 +117,12 @@ export async function processGithubEvent(orgId: string, event: string, p: Json):
       });
     } else {
       const patch: Json = { ...base };
+      // A candidate's unconfirmed manual link (src/lib/domain/pr-link.ts) may name a PR someone else opened. GitHub's
+      // author is authoritative: the row moves to the real author and their matching task, never the claimant's.
+      if (pr.authorUserId !== author.id) {
+        patch.authorUserId = author.id;
+        patch.taskAssignmentId = (await findTaskAssignment(orgId, author.id, `${g.title} ${g.body ?? ""}`, g.head?.ref ?? "", repoFull))?.id ?? null;
+      }
       if (dirty && !pr.conflictSince) { patch.conflictCount = pr.conflictCount + 1; patch.conflictSince = new Date(); }
       if (!dirty && pr.conflictSince && g.mergeable_state && g.mergeable_state !== "unknown") {
         patch.conflictSeconds = pr.conflictSeconds + Math.round((Date.now() - pr.conflictSince.getTime()) / 1000);

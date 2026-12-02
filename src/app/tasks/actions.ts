@@ -75,7 +75,7 @@ export async function linkMyPullRequest(_: FormState, fd: FormData): Promise<For
   const r = await linkPullRequest(me, { id: fd.get("id"), url: fd.get("url") });
   if (!r.ok) return { error: r.error };
   revalidatePath(`/tasks/${String(fd.get("id"))}`);
-  return { message: `Linked PR #${r.number}.` };
+  return { message: r.verified ? `Linked PR #${r.number}.` : `Linked PR #${r.number}, waiting for GitHub to confirm.` };
 }
 
 export async function reviewTask(fd: FormData) {

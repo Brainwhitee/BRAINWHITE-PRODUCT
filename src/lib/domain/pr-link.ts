@@ -3,6 +3,7 @@ import { db } from "../db";
 import { notify } from "../mailer";
 import { audit } from "../audit";
 import { setTaskStatus } from "./github";
+import { getOrgGithubToken, GITHUB_FETCH_TIMEOUT_MS } from "./github-app";
 
 // GitHub owner/repo names: letters, digits, "-", "_" and "."; never only dots.
 const NAME = /^[\w.-]+$/;
@@ -38,11 +39,62 @@ export const linkPrInput = z.object({
 });
 
 type Caller = { id: string; orgId: string; name: string };
-export type LinkPrResult = { ok: true; number: number } | { ok: false; error: string };
+export type LinkPrResult = { ok: true; number: number; verified: boolean } | { ok: false; error: string };
 
-// A candidate tells Brainwhite "I opened this PR" when webhooks are not set up. Mirrors the webhook:
-// the PR row is attached to the task assignment and the status moves to IN_REVIEW (or CHANGES_REQUESTED
-// when the PR already had review rounds). No score is computed: there is no PR content to score yet.
+type PrCheck =
+  | { kind: "verified"; state: "open" | "closed" | "merged"; title: string; branch: string }
+  | { kind: "unverifiable" }
+  | { kind: "rejected"; error: string };
+
+// Asks GitHub, with the org's own connection, whether the PR exists and was opened by the candidate's linked GitHub
+// account. "unverifiable" means GitHub cannot be asked (org not connected, or the candidate has no linked account).
+async function checkPrOnGithub(orgId: string, repoPath: string, number: number, githubUsername: string | null): Promise<PrCheck> {
+  if (!githubUsername) return { kind: "unverifiable" };
+  const org = await db.organisation.findUnique({ where: { id: orgId }, select: { githubInstallationId: true, githubTokenEnc: true } });
+  if (!org?.githubInstallationId && !org?.githubTokenEnc) return { kind: "unverifiable" };
+  // Only the org's own connection may vouch for a PR. On this base getOrgGithubToken can still fall back to the server
+  // GITHUB_TOKEN (open PR fix/github-app-no-pat-fallback removes that), so a fallback result is not used.
+  const token = await getOrgGithubToken(orgId);
+  if (!token || token === process.env.GITHUB_TOKEN) return { kind: "unverifiable" };
+  const notReachable = { kind: "rejected", error: "Could not check this pull request with GitHub. Try again in a minute." } as const;
+  let res: Response;
+  try {
+    res = await fetch(`https://api.github.com/repos/${repoPath}/pulls/${number}`, {
+      headers: { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json", "User-Agent": "brainwhite" },
+      signal: AbortSignal.timeout(GITHUB_FETCH_TIMEOUT_MS),
+    });
+  } catch (e) {
+    console.error("[pr-link] GitHub PR lookup failed", e instanceof Error ? e.name : "unknown error");
+    return notReachable;
+  }
+  if (res.status === 404) return { kind: "rejected", error: `Pull request #${number} was not found in ${repoPath}` };
+  if (!res.ok) {
+    console.error("[pr-link] GitHub PR lookup returned", res.status);
+    return notReachable;
+  }
+  const g = prResponse.safeParse(await res.json().catch(() => null));
+  if (!g.success) return notReachable;
+  if (g.data.user.login.toLowerCase() !== githubUsername.toLowerCase()) {
+    return { kind: "rejected", error: `This pull request was not opened by your linked GitHub account (@${githubUsername})` };
+  }
+  const state = g.data.merged_at ? "merged" : g.data.state === "closed" ? "closed" : "open";
+  return { kind: "verified", state, title: g.data.title.slice(0, 300), branch: g.data.head?.ref?.slice(0, 255) ?? "" };
+}
+
+const prResponse = z.object({
+  user: z.object({ login: z.string().min(1) }),
+  state: z.string(),
+  merged_at: z.string().nullable().optional(),
+  title: z.string(),
+  head: z.object({ ref: z.string() }).nullish(),
+});
+
+// A candidate tells Brainwhite "I opened this PR" when webhooks are not set up.
+// Verified (GitHub confirms the PR exists and its author is the candidate's linked GitHub account): mirrors the webhook,
+// the PR row is attached to the task assignment and an open PR moves the task to IN_REVIEW (or CHANGES_REQUESTED after
+// review rounds). Unverifiable (org GitHub not connected, or no linked GitHub account): the link is stored but the task
+// status does not change; the pull_request webhook confirms it later, and only for the PR's real author.
+// No score is computed: there is no PR content to score yet.
 export async function linkPullRequest(me: Caller, input: unknown): Promise<LinkPrResult> {
   const p = linkPrInput.safeParse(input);
   if (!p.success) return { ok: false, error: p.error.issues[0]?.message ?? "Invalid input" };
@@ -60,28 +112,44 @@ export async function linkPullRequest(me: Caller, input: unknown): Promise<LinkP
   if (!repoPath) return { ok: false, error: "This task has no linked GitHub repository" };
   if (repoPath.toLowerCase() !== pr.repo.toLowerCase()) return { ok: false, error: `The pull request must be in ${repoPath}` };
 
+  const user = await db.user.findFirst({ where: { id: me.id, orgId: me.orgId }, select: { githubUsername: true } });
+  const check = await checkPrOnGithub(me.orgId, repoPath, pr.number, user?.githubUsername ?? null);
+  if (check.kind === "rejected") return { ok: false, error: check.error };
+  const verified = check.kind === "verified";
+
   const existing = await db.pullRequest.findFirst({
     where: { repoFullName: { equals: repoPath, mode: "insensitive" }, number: pr.number },
   });
   if (existing) {
-    const mine = existing.orgId === me.orgId && (!existing.authorUserId || existing.authorUserId === me.id);
-    if (!mine || (existing.taskAssignmentId && existing.taskAssignmentId !== ta.id)) {
+    const otherTaskOfMine = existing.authorUserId === me.id && existing.taskAssignmentId && existing.taskAssignmentId !== ta.id;
+    // GitHub's answer outranks an earlier unconfirmed claim by someone else in the org; without it, the first claim stands.
+    const claimedByOther = existing.authorUserId !== null && existing.authorUserId !== me.id;
+    if (existing.orgId !== me.orgId || otherTaskOfMine || (!verified && (claimedByOther || (existing.taskAssignmentId && existing.taskAssignmentId !== ta.id)))) {
       return { ok: false, error: "This pull request is already linked to another task" };
     }
   }
+  const isNewLink = !existing || existing.taskAssignmentId !== ta.id;
+  const fromGithub = check.kind === "verified" ? { state: check.state, title: check.title, branch: check.branch } : {};
 
   const row = existing
-    ? await db.pullRequest.update({ where: { id: existing.id }, data: { taskAssignmentId: ta.id, authorUserId: me.id } })
+    ? await db.pullRequest.update({ where: { id: existing.id }, data: { taskAssignmentId: ta.id, authorUserId: me.id, ...fromGithub } })
     : await db.pullRequest.create({
-        data: { orgId: me.orgId, repoFullName: repoPath, number: pr.number, authorUserId: me.id, taskAssignmentId: ta.id, title: ta.task.title, branch: "" },
+        data: { orgId: me.orgId, repoFullName: repoPath, number: pr.number, authorUserId: me.id, taskAssignmentId: ta.id, title: ta.task.title, branch: "", ...fromGithub },
       });
 
-  if (row.state === "open") {
+  if (verified && row.state === "open") {
     await setTaskStatus(ta.id, row.reviewRounds > 0 ? "CHANGES_REQUESTED" : "IN_REVIEW", `PR #${row.number} linked by candidate`);
   }
-  await audit(me.orgId, me.id, "task.pr-linked", `${ta.id}:${repoPath}#${pr.number}`);
-  if (ta.assignment.mentorId) {
-    await notify(ta.assignment.mentorId, "Pull request ready for review", `${me.name} linked PR #${pr.number} for "${ta.task.title}": https://github.com/${repoPath}/pull/${pr.number}`);
+  await audit(me.orgId, me.id, verified ? "task.pr-linked" : "task.pr-linked-unverified", `${ta.id}:${repoPath}#${pr.number}`);
+  if (ta.assignment.mentorId && isNewLink) {
+    const link = `https://github.com/${repoPath}/pull/${pr.number}`;
+    await notify(
+      ta.assignment.mentorId,
+      verified ? "Pull request ready for review" : "Pull request linked, not yet confirmed",
+      verified
+        ? `${me.name} linked PR #${pr.number} for "${ta.task.title}": ${link}`
+        : `${me.name} linked PR #${pr.number} for "${ta.task.title}". GitHub has not confirmed it yet: ${link}`
+    );
   }
-  return { ok: true, number: pr.number };
+  return { ok: true, number: pr.number, verified };
 }

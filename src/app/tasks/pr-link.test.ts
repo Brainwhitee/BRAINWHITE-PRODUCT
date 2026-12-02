@@ -1,6 +1,6 @@
 import { describe, it, expect, afterEach, vi } from "vitest";
 import { testDb } from "../../../tests/setup";
-import { newToken, sha256 } from "@/lib/crypto";
+import { encrypt, newToken, sha256 } from "@/lib/crypto";
 import { parsePullUrl, suggestedBranch } from "@/lib/domain/pr-link";
 
 // Framework boundary only: the session cookie and Next's cache. Auth, validation and DB code run for real.
@@ -10,18 +10,30 @@ vi.mock("next/headers", () => ({
 }));
 vi.mock("next/cache", () => ({ revalidatePath: () => {} }));
 
+// GitHub HTTP boundary: GET /repos/{o}/{r}/pulls/{n}. Everything else (auth, DB, status, notifications) runs for real.
+const github = vi.hoisted(() => ({ status: 200, login: "cand-gh", state: "open", merged_at: null as string | null, calls: [] as string[] }));
+vi.stubGlobal("fetch", async (url: string | URL, init?: RequestInit) => {
+  github.calls.push(`${String(url)} ${new Headers(init?.headers).get("authorization")}`);
+  if (github.status !== 200) return new Response("{}", { status: github.status });
+  return Response.json({ user: { login: github.login }, state: github.state, merged_at: github.merged_at, title: "Real PR title", head: { ref: "task-1-rate-limit" } });
+});
+
 const { linkMyPullRequest } = await import("./actions");
+const { processGithubEvent } = await import("@/lib/domain/github");
 
 const run = Math.random().toString(36).slice(2, 10);
 const orgIds: string[] = [];
 
-async function makeOrg(tag: string) {
-  const org = await testDb.organisation.create({ data: { name: `Org ${tag}`, slug: `prl-${run}-${tag}` } });
+async function makeOrg(tag: string, { connected = true, githubUsername = "Cand-GH" as string | null } = {}) {
+  const org = await testDb.organisation.create({
+    data: { name: `Org ${tag}`, slug: `prl-${run}-${tag}`, githubTokenEnc: connected ? encrypt(`ghp_org_${tag}`) : null },
+  });
   orgIds.push(org.id);
   const mk = (role: string, n: string) =>
     testDb.user.create({ data: { orgId: org.id, name: `${n} ${tag}`, email: `${n}-${tag}-${run}@example.test`, role } });
   const mentor = await mk("MENTOR", "mentor");
   const cand = await mk("CANDIDATE", "cand");
+  await testDb.user.update({ where: { id: cand.id }, data: { githubUsername } });
   const other = await mk("CANDIDATE", "other");
   const project = await testDb.project.create({ data: { orgId: org.id, name: "P" } });
   const repo = await testDb.repository.create({
@@ -53,13 +65,14 @@ const form = (id: string, url: string) => {
 
 afterEach(async () => {
   cookie.token = null;
+  Object.assign(github, { status: 200, login: "cand-gh", state: "open", merged_at: null, calls: [] });
   const ids = orgIds.splice(0);
   await testDb.pullRequest.deleteMany({ where: { orgId: { in: ids } } });
   await testDb.organisation.deleteMany({ where: { id: { in: ids } } });
 });
 
 describe("linkMyPullRequest", () => {
-  it("links a PR in the task repo, persists it, moves status to IN_REVIEW and notifies the mentor", async () => {
+  it("links a PR GitHub confirms is the candidate's, persists it, moves status to IN_REVIEW and notifies the mentor once", async () => {
     const a = await makeOrg("happy");
     await loginAs(a.cand.id);
     // different case than the stored location: owner/name match is case-insensitive
@@ -67,16 +80,69 @@ describe("linkMyPullRequest", () => {
     expect(await linkMyPullRequest(undefined, form(a.ta.id, url))).toEqual({ message: "Linked PR #42." });
 
     const pr = await testDb.pullRequest.findFirstOrThrow({ where: { orgId: a.org.id } });
-    expect(pr).toMatchObject({ repoFullName: a.repo.location, number: 42, taskAssignmentId: a.ta.id, authorUserId: a.cand.id, state: "open" });
+    expect(pr).toMatchObject({ repoFullName: a.repo.location, number: 42, taskAssignmentId: a.ta.id, authorUserId: a.cand.id, state: "open", title: "Real PR title" });
+    // asked GitHub with the org's own token
+    expect(github.calls).toEqual([`https://api.github.com/repos/${a.repo.location}/pulls/42 Bearer ghp_org_happy`]);
     const ta = await testDb.taskAssignment.findUniqueOrThrow({ where: { id: a.ta.id } });
     expect(ta.status).toBe("IN_REVIEW");
     expect(JSON.parse(ta.history).at(-1)).toMatchObject({ status: "IN_REVIEW", why: "PR #42 linked by candidate" });
     expect(await testDb.notification.count({ where: { userId: a.mentor.id, title: "Pull request ready for review" } })).toBe(1);
     expect(await testDb.auditLog.count({ where: { orgId: a.org.id, action: "task.pr-linked" } })).toBe(1);
 
-    // linking the same PR again is idempotent
+    // linking the same PR again is idempotent and does not notify the mentor again
     expect(await linkMyPullRequest(undefined, form(a.ta.id, url))).toEqual({ message: "Linked PR #42." });
     expect(await testDb.pullRequest.count({ where: { orgId: a.org.id } })).toBe(1);
+    expect(await testDb.notification.count({ where: { userId: a.mentor.id } })).toBe(1);
+  });
+
+  it("rejects a PR number that GitHub says was opened by someone else, without writing", async () => {
+    const a = await makeOrg("notauthor");
+    github.login = "someone-else";
+    await loginAs(a.cand.id);
+    expect(await linkMyPullRequest(undefined, form(a.ta.id, `https://github.com/${a.repo.location}/pull/9`))).toEqual({
+      error: "This pull request was not opened by your linked GitHub account (@Cand-GH)",
+    });
+    expect(await testDb.pullRequest.count({ where: { orgId: a.org.id } })).toBe(0);
+    expect((await testDb.taskAssignment.findUniqueOrThrow({ where: { id: a.ta.id } })).status).toBe("IN_PROGRESS");
+    expect(await testDb.notification.count({ where: { userId: a.mentor.id } })).toBe(0);
+  });
+
+  it("rejects a PR that does not exist, and reports GitHub errors without writing", async () => {
+    const a = await makeOrg("missing");
+    await loginAs(a.cand.id);
+    github.status = 404;
+    expect(await linkMyPullRequest(undefined, form(a.ta.id, `https://github.com/${a.repo.location}/pull/404`))).toEqual({
+      error: `Pull request #404 was not found in ${a.repo.location}`,
+    });
+    github.status = 502;
+    expect((await linkMyPullRequest(undefined, form(a.ta.id, `https://github.com/${a.repo.location}/pull/405`)))?.error).toMatch(/Could not check/);
+    expect(await testDb.pullRequest.count({ where: { orgId: a.org.id } })).toBe(0);
+  });
+
+  it("stores an unconfirmed link without changing the task when GitHub is not connected or no account is linked", async () => {
+    for (const [tag, opts] of [["noconn", { connected: false }], ["nolink", { githubUsername: null }]] as const) {
+      const a = await makeOrg(tag, opts);
+      await loginAs(a.cand.id);
+      const url = `https://github.com/${a.repo.location}/pull/11`;
+      expect(await linkMyPullRequest(undefined, form(a.ta.id, url))).toEqual({ message: "Linked PR #11, waiting for GitHub to confirm." });
+      expect(await testDb.pullRequest.findFirstOrThrow({ where: { orgId: a.org.id } })).toMatchObject({ number: 11, taskAssignmentId: a.ta.id, authorUserId: a.cand.id });
+      expect((await testDb.taskAssignment.findUniqueOrThrow({ where: { id: a.ta.id } })).status).toBe("IN_PROGRESS");
+      expect(await testDb.auditLog.count({ where: { orgId: a.org.id, action: "task.pr-linked-unverified" } })).toBe(1);
+      expect(await testDb.notification.count({ where: { userId: a.mentor.id, title: "Pull request linked, not yet confirmed" } })).toBe(1);
+      // re-link: no second notification
+      await linkMyPullRequest(undefined, form(a.ta.id, url));
+      expect(await testDb.notification.count({ where: { userId: a.mentor.id } })).toBe(1);
+    }
+    // no server-token fallback: GitHub was never called
+    expect(github.calls).toEqual([]);
+  });
+
+  it("lets the confirmed author take over an earlier unconfirmed claim by another candidate", async () => {
+    const a = await makeOrg("squat");
+    await testDb.pullRequest.create({ data: { orgId: a.org.id, repoFullName: a.repo.location, number: 12, authorUserId: a.other.id, title: "claimed" } });
+    await loginAs(a.cand.id);
+    expect(await linkMyPullRequest(undefined, form(a.ta.id, `https://github.com/${a.repo.location}/pull/12`))).toEqual({ message: "Linked PR #12." });
+    expect(await testDb.pullRequest.findFirstOrThrow({ where: { orgId: a.org.id, number: 12 } })).toMatchObject({ authorUserId: a.cand.id, taskAssignmentId: a.ta.id });
   });
 
   it("rejects a PR from a different repository", async () => {
@@ -128,8 +194,8 @@ describe("linkMyPullRequest", () => {
     expect((await testDb.taskAssignment.findUniqueOrThrow({ where: { id: a.ta.id } })).status).toBe("IN_PROGRESS");
   });
 
-  it("refuses to take over a PR already linked to another task", async () => {
-    const a = await makeOrg("taken");
+  it("without GitHub confirmation, refuses to take over a PR already claimed by someone else", async () => {
+    const a = await makeOrg("taken", { connected: false });
     await testDb.pullRequest.create({
       data: { orgId: a.org.id, repoFullName: a.repo.location, number: 8, authorUserId: a.other.id, title: "theirs" },
     });
@@ -140,6 +206,32 @@ describe("linkMyPullRequest", () => {
   });
 });
 
+describe("pull_request webhook after an unconfirmed link", () => {
+  const event = (repo: string, number: number, login: string) => ({
+    repository: { full_name: repo },
+    pull_request: { number, user: { login }, title: "Work", body: "", state: "open", merged: false, head: { ref: "x" } },
+    brainwhite_extra: { files: [], commits: [] },
+    action: "opened",
+  });
+
+  it("confirms the claim when GitHub's author is the claimant", async () => {
+    const a = await makeOrg("hookok", { connected: false });
+    await loginAs(a.cand.id);
+    await linkMyPullRequest(undefined, form(a.ta.id, `https://github.com/${a.repo.location}/pull/21`));
+    await processGithubEvent(a.org.id, "pull_request", event(a.repo.location, 21, "cand-gh"));
+    expect((await testDb.taskAssignment.findUniqueOrThrow({ where: { id: a.ta.id } })).status).toBe("IN_REVIEW");
+  });
+
+  it("moves a wrong claim to the real author and leaves the claimant's task unchanged", async () => {
+    const a = await makeOrg("hookbad", { connected: false });
+    await testDb.user.update({ where: { id: a.other.id }, data: { githubUsername: "other-gh" } });
+    await loginAs(a.cand.id);
+    await linkMyPullRequest(undefined, form(a.ta.id, `https://github.com/${a.repo.location}/pull/22`));
+    await processGithubEvent(a.org.id, "pull_request", event(a.repo.location, 22, "other-gh"));
+    expect(await testDb.pullRequest.findFirstOrThrow({ where: { orgId: a.org.id, number: 22 } })).toMatchObject({ authorUserId: a.other.id, taskAssignmentId: null });
+    expect((await testDb.taskAssignment.findUniqueOrThrow({ where: { id: a.ta.id } })).status).toBe("IN_PROGRESS");
+  });
+});
 describe("pr-link helpers", () => {
   it("parses only github.com pull URLs", () => {
     expect(parsePullUrl("https://github.com/o/r/pull/12?x=1")).toEqual({ repo: "o/r", number: 12 });
