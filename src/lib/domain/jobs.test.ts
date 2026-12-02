@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { testDb } from "tests/setup";
 import {
-  backoffSeconds, claimNextJob, completeJob, enqueueJob, failJob, heartbeatJob, listJobs, redactSecrets, retryFailedJob,
+  backoffSeconds, claimNextJob, completeJob, enqueueJob, failJob, heartbeatJob, listJobs, redactSecrets, rescheduleJob, retryFailedJob, saveJobPayload,
 } from "@/lib/domain/jobs";
 
 const orgIds: string[] = [];
@@ -178,6 +178,22 @@ describe("heartbeat, complete, fail", () => {
     expect(await testDb.job.findUniqueOrThrow({ where: { id: job.id } })).toMatchObject({ status: "RUNNING", attempts: 2, progress: "", lastError: null });
 
     expect(await completeJob(testDb, { id: job.id, owner: "runner", attempts: 2, now: at(5002) })).toMatchObject({ status: "SUCCEEDED" });
+  });
+
+  it("saveJobPayload and rescheduleJob are fenced; a reschedule keeps the payload and adds one attempt", async () => {
+    const org = await makeOrg("cont");
+    const type = uniqueType();
+    const { job } = await enqueueJob(testDb, { orgId: org.id, type, idempotencyKey: "c", runAt: T0, maxAttempts: 2 });
+    await claimNextJob(testDb, { owner: "runner", types: [type], now: at(1) });
+    expect(await saveJobPayload(testDb, { id: job.id, owner: "runner", attempts: 2, payload: { cursor: "x" } })).toBe(false);
+    expect(await saveJobPayload(testDb, { id: job.id, owner: "other", attempts: 1, payload: { cursor: "x" } })).toBe(false);
+    await expect(saveJobPayload(testDb, { id: job.id, owner: "runner", attempts: 1, payload: { big: "x".repeat(70_000) } })).rejects.toThrow("64 KB");
+    expect(await saveJobPayload(testDb, { id: job.id, owner: "runner", attempts: 1, payload: { cursor: "a/b.ts" } })).toBe(true);
+    expect(await rescheduleJob(testDb, { id: job.id, owner: "other", attempts: 1, now: at(2) })).toBeNull();
+    expect(await rescheduleJob(testDb, { id: job.id, owner: "runner", attempts: 1, now: at(2) })).toMatchObject({
+      status: "QUEUED", attempts: 1, maxAttempts: 3, leaseOwner: null, payload: '{"cursor":"a/b.ts"}', nextAttemptAt: at(2),
+    });
+    expect(await saveJobPayload(testDb, { id: job.id, owner: "runner", attempts: 1, payload: {} })).toBe(false); // QUEUED now
   });
 
   it("validates id, owner and attempts arguments", async () => {

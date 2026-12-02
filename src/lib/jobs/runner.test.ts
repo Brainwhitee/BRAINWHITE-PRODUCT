@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { testDb } from "tests/setup";
 import * as jobsDomain from "@/lib/domain/jobs";
 import { claimNextJob, enqueueJob } from "@/lib/domain/jobs";
-import { JOB_FAILURE_MESSAGES, PermanentJobError, registerJobHandler, runDueJobs } from "@/lib/jobs/runner";
+import { CONTINUE_JOB, JOB_FAILURE_MESSAGES, MAX_JOB_CLAIMS, PermanentJobError, registerJobHandler, runDueJobs } from "@/lib/jobs/runner";
 
 const orgIds: string[] = [];
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -86,7 +86,7 @@ describe("runDueJobs", () => {
     vi.resetModules();
     const fresh = await import("@/lib/jobs/runner");
     const { job } = await setup();
-    expect(await fresh.runDueJobs({ budgetMs: 60_000, maxJobs: 50 })).toEqual({ claimed: 0, succeeded: 0, failed: 0, leaseLost: 0, stopped: "idle" });
+    expect(await fresh.runDueJobs({ budgetMs: 60_000, maxJobs: 50 })).toEqual({ claimed: 0, succeeded: 0, continued: 0, failed: 0, leaseLost: 0, stopped: "idle" });
     expect(await reload(job.id)).toMatchObject({ status: "QUEUED", attempts: 0 });
   });
 
@@ -140,5 +140,58 @@ describe("runDueJobs", () => {
     expect([a.claimed + b.claimed, a.succeeded + b.succeeded]).toEqual([8, 8]);
     expect([...runs].sort()).toEqual(jobs.map((j) => j.id).sort());
     expect(await testDb.job.count({ where: { orgId: org.id, status: "SUCCEEDED", attempts: 1 } })).toBe(8);
+  });
+});
+
+describe("continuations and checkpoints", () => {
+  it("re-queues a CONTINUE_JOB result with its checkpoint, without using up retries, until the handler finishes", async () => {
+    const { type, job } = await setup(1, 3);
+    const steps: number[] = [];
+    registerJobHandler(type, async (j, ctx) => {
+      const step = ((JSON.parse(j.payload) as { step?: number }).step ?? 0) + 1;
+      steps.push(step);
+      await testDb.$transaction((tx) => ctx.checkpoint(tx, { step }));
+      return step < 3 ? CONTINUE_JOB : undefined;
+    });
+    // Due again immediately, so the same invocation claims it again while budget remains.
+    expect(await run(type)).toMatchObject({ claimed: 3, continued: 2, succeeded: 1, failed: 0 });
+    expect(steps).toEqual([1, 2, 3]);
+    expect(await reload(job.id)).toMatchObject({ status: "SUCCEEDED", attempts: 3, maxAttempts: 5, payload: '{"step":3}' });
+  });
+
+  it("passes the runner's deadline to the handler", async () => {
+    const { type } = await setup();
+    let deadline = 0;
+    registerJobHandler(type, async (_j, ctx) => {
+      deadline = ctx.deadline;
+    });
+    const before = Date.now();
+    await run(type, { budgetMs: 45_000 });
+    expect(deadline).toBeGreaterThanOrEqual(before + 45_000);
+    expect(deadline).toBeLessThanOrEqual(Date.now() + 45_000);
+  });
+
+  it("rolls back the work of a checkpoint whose lease was lost and writes no result", async () => {
+    quiet();
+    const { org, type, job } = await setup();
+    registerJobHandler(type, async (j, ctx) => {
+      await testDb.job.update({ where: { id: j.id }, data: { attempts: { increment: 1 } } }); // taken over by another runner
+      await testDb.$transaction(async (tx) => {
+        await tx.organisation.update({ where: { id: org.id }, data: { name: "written by a stale runner" } });
+        await ctx.checkpoint(tx, { step: 1 });
+      });
+    });
+    expect(await run(type)).toMatchObject({ claimed: 1, leaseLost: 1, succeeded: 0, failed: 0 });
+    expect((await testDb.organisation.findUniqueOrThrow({ where: { id: org.id } })).name).toBe("Runner");
+    expect(await reload(job.id)).toMatchObject({ status: "RUNNING", payload: "{}" });
+  });
+
+  it("fails a job terminally once it has been claimed MAX_JOB_CLAIMS times", async () => {
+    quiet();
+    const { type, job } = await setup();
+    await testDb.job.update({ where: { id: job.id }, data: { attempts: MAX_JOB_CLAIMS - 1, maxAttempts: MAX_JOB_CLAIMS + 5 } });
+    registerJobHandler(type, async () => CONTINUE_JOB);
+    expect(await run(type)).toMatchObject({ claimed: 1, failed: 1, continued: 0 });
+    expect(await reload(job.id)).toMatchObject({ status: "FAILED", attempts: MAX_JOB_CLAIMS, lastError: JOB_FAILURE_MESSAGES.tooLong });
   });
 });

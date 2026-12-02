@@ -41,7 +41,9 @@ Agents: read this before every task and update it when you change anything below
 - Per invocation: up to 20 jobs and 270 s (`maxDuration` 300 needs Pro; on Hobby lower both in the route); no new job starts in
   the last 30 s. A job cut off by a timeout or crash is retried after its 5 minute lease expires, with exponential backoff
   (30 s doubling to 1 h) and 5 attempts by default, then FAILED.
-- Handlers must be idempotent (at-least-once delivery) and short; split long work into small jobs that record progress. Registered
+- Handlers must be idempotent (at-least-once delivery) and short; split long work into small jobs that record progress, or
+  checkpoint (`ctx.checkpoint(tx, payload)`, committed with the work) and return `CONTINUE_JOB` to re-queue the same job, due now,
+  without using up a retry (capped at 1000 claims per job). `ctx.deadline` is the time by which the invocation must return. Registered
   handlers (src/lib/jobs/handlers/): `repo.sync` (manual "Sync now" and first sync after connecting a repo; 3 attempts). A sync is bounded
   by the function `maxDuration`; a repo that needs longer needs chunked import (not done). Webhook-triggered sync still runs inline.
   Locally (`NODE_ENV=development`) the action runs the job in-process; in production nothing runs it until a scheduler calls this
