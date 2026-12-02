@@ -155,7 +155,7 @@ export async function listMissions(
 // ---------- Lifecycle: publish, archive, revise ----------
 
 // Runs fn atomically. A rolled-back test transaction client is already atomic, so it is used as is.
-function atomically<T>(client: DbClient, fn: (c: Prisma.TransactionClient) => Promise<T>): Promise<T> {
+export function atomically<T>(client: DbClient, fn: (c: Prisma.TransactionClient) => Promise<T>): Promise<T> {
   return "$transaction" in client ? client.$transaction(fn) : fn(client);
 }
 
