@@ -25,13 +25,6 @@ import {
 
 const COLORS = ["blue", "green", "orange", "red"];
 
-const stockAvatars = [
-  "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=100&h=100&fit=crop&crop=faces",
-  "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=100&h=100&fit=crop&crop=faces",
-  "https://images.unsplash.com/photo-1494790108377-be9c29b29330?w=100&h=100&fit=crop&crop=faces",
-  "https://images.unsplash.com/photo-1517841905240-472988babdf9?w=100&h=100&fit=crop&crop=faces",
-];
-
 export default async function Dashboard({
   searchParams,
 }: {
@@ -195,10 +188,6 @@ export default async function Dashboard({
                 progressPercent: p.status === "PUBLISHED" ? "100%" : "50%",
                 progressValue: `${activeCount} in progress`,
                 countdownText: `${p.status.toLowerCase()}`,
-                imgSrc1: stockAvatars[idx % stockAvatars.length],
-                imgAlt1: "Mentor 1",
-                imgSrc2: stockAvatars[(idx + 1) % stockAvatars.length],
-                imgAlt2: "Mentor 2",
                 href: `/paths/${p.id}`,
               };
               return <Card key={p.id} data={cardData} />;

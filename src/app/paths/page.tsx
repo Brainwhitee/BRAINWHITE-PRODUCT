@@ -10,13 +10,6 @@ import { Plus, Compass, BookOpen, Layers } from "lucide-react";
 
 const COLORS = ["blue", "green", "orange", "red"];
 
-const stockAvatars = [
-  "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=100&h=100&fit=crop&crop=faces",
-  "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=100&h=100&fit=crop&crop=faces",
-  "https://images.unsplash.com/photo-1494790108377-be9c29b29330?w=100&h=100&fit=crop&crop=faces",
-  "https://images.unsplash.com/photo-1472099645785-5658abf4ff4e?w=100&h=100&fit=crop&crop=faces",
-];
-
 export default async function Paths() {
   const me = await requirePermission("members:view");
   const paths = await db.learningPath.findMany({
@@ -102,10 +95,6 @@ export default async function Paths() {
               description: p.role ? `Role: ${p.role} · ${totalModules} items` : `${totalModules} modules curated`,
               progressPercent: p.status === "PUBLISHED" ? "100%" : "60%",
               progressValue: `${p._count.assignments} assigned`,
-              imgSrc1: stockAvatars[idx % stockAvatars.length],
-              imgAlt1: "Engineer 1",
-              imgSrc2: stockAvatars[(idx + 1) % stockAvatars.length],
-              imgAlt2: "Engineer 2",
               countdownText: p.status.toLowerCase(),
               href: `/paths/${p.id}`,
             };
