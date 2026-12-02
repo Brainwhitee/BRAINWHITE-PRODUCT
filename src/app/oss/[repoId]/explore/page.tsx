@@ -7,6 +7,7 @@ import { readablePublicRepo } from "@/lib/domain/oss-explore";
 import { Shell } from "@/components/Shell";
 import { GraphExplorer } from "@/components/GraphExplorer";
 import { TreeMap } from "@/components/TreeMap";
+import { OssChat } from "./OssChat";
 
 export default async function OssExplorePage({ params, searchParams }: { params: Promise<{ repoId: string }>; searchParams: Promise<{ view?: string }> }) {
   if (!isOssModeEnabled()) notFound();
@@ -37,6 +38,7 @@ export default async function OssExplorePage({ params, searchParams }: { params:
         </div>
       </div>
       {mode === "drill" ? <GraphExplorer repoId={repo.id} apiBase="/api/oss" /> : <TreeMap repoId={repo.id} repoName={repo.name} height={640} apiBase="/api/oss" />}
+      <OssChat repoId={repo.id} />
     </Shell>
   );
 }
