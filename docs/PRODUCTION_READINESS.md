@@ -25,6 +25,8 @@ Agents: read this before every task and update it when you change anything below
 | GITHUB_WEBHOOK_SECRET | yes | you choose, set in GitHub webhook | webhook rejected |
 | AUTO_SYNC_ON_PUSH | no | set to `true` to enable | off: pushes do not trigger a sync (default, safe on deploy) |
 | OSS_MODE_ENABLED | no | set to `true` to enable (only after migration `20261202120000_oss_foundation` is applied) | off (default): `canReadPublicRepo` denies every read; no UI uses the flag yet. Values other than `true`/`false` throw |
+| OSS_MAX_REPO_MB | no | whole number of MB, e.g. `300` | default 300: larger public repos (size reported by GitHub) are refused by `requestPublicRepo`. Invalid values throw |
+| OSS_DAILY_NEW_REPOS | no | whole number, e.g. `50` | default 50: new shared public repos accepted per rolling 24 h across all users. Invalid values throw |
 | GEMINI_API_KEY / GROQ_API_KEY | optional | aistudio.google.com / console.groq.com | "AI not configured" state |
 | GitHub OAuth id/secret | optional | GitHub OAuth app | dev form disabled in prod |
 | GITHUB_APP_CLIENT_ID / GITHUB_APP_CLIENT_SECRET | yes, to connect a GitHub App installation | GitHub App settings > General (enable user authorization during installation) | installs rejected as unverifiable |
