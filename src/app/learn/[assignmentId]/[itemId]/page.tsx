@@ -12,7 +12,8 @@ export default async function WorkspacePage({ params }: { params: Promise<{ assi
   const { assignmentId, itemId } = await params;
   const isStaff = can(me.role, "paths:manage");
   const a = await db.assignment.findFirst({
-    where: { id: assignmentId, orgId: me.orgId, ...(isStaff ? {} : { userId: me.id }) },
+    // staff see any assignment in the org; the assigned mentor can open their mentee's lessons (linked from "Ask my mentor")
+    where: { id: assignmentId, orgId: me.orgId, ...(isStaff ? {} : { OR: [{ userId: me.id }, { mentorId: me.id }] }) },
     include: { path: { include: { sections: { orderBy: { order: "asc" }, include: { items: { orderBy: { order: "asc" } } } } } } },
   });
   if (!a) notFound();

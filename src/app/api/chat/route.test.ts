@@ -149,6 +149,31 @@ describe("POST /api/chat", () => {
     expect((await testDb.chatMessage.findUnique({ where: { id: msg.id } }))?.feedback).toBe(0);
   });
 
+  it("stamps code citations with the short analysed commit, and leaves handouts without one", async () => {
+    const { org, item } = await makeOrgWithItem();
+    await login(org.id);
+    const project = await testDb.project.create({ data: { orgId: org.id, name: "App" } });
+    const repo = await testDb.repository.create({
+      data: { orgId: org.id, projectId: project.id, name: "billing", source: "github", location: "acme/billing", lastSyncedSha: "abcdef1234567890" },
+    });
+    const mod = await testDb.module.create({ data: { repoId: repo.id, name: "billing", path: "src/billing" } });
+    await testDb.file.create({
+      data: { repoId: repo.id, moduleId: mod.id, path: "src/billing/invoices.ts", language: "typescript", contentHash: "h", content: "export function generateInvoices() {}\n" },
+    });
+    await testDb.chunk.create({
+      data: { id: `chunk-${stamp()}`, moduleId: mod.id, repoId: repo.id, title: "generateInvoices", filePath: "src/billing/invoices.ts", startLine: 1, endLine: 1, contentHash: "h" },
+    });
+    const res = await call({ itemId: item.id, question: "How are invoices generated?" });
+    expect(res.status).toBe(200);
+    const json = await res.json();
+    const code = json.citations.find((c: { kind: string }) => c.kind === "code");
+    const handout = json.citations.find((c: { kind: string }) => c.kind === "handout");
+    expect(code).toMatchObject({ path: "src/billing/invoices.ts", commit: "abcdef1" });
+    expect(handout.commit).toBeUndefined();
+    const stored = await testDb.chatMessage.findUnique({ where: { id: json.id } });
+    expect(JSON.parse(stored!.citations).find((c: { kind: string }) => c.kind === "code").commit).toBe("abcdef1");
+  });
+
   it("falls back to a retrieval-only answer when the model fails", async () => {
     const { org, item } = await makeOrgWithItem();
     await login(org.id);
