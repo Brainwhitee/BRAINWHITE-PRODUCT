@@ -27,6 +27,7 @@ const PUBLIC_PREFIXES = [
   "/api/support-chat",
   "/api/book-demo",
   "/api/chat",
+  "/api/cron", // authenticated by the CRON_SECRET bearer token inside each route, not by a session
 ];
 
 function isPublicPath(pathname: string): boolean {

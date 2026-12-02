@@ -73,6 +73,13 @@ export function isOssModeEnabled(): boolean {
 }
 
 export const isEmailConfigured = () => Boolean(process.env.RESEND_API_KEY);
+
+// Shared secret Vercel Cron sends as "Authorization: Bearer <CRON_SECRET>". Null = not configured: cron routes
+// answer 503 instead of running unauthenticated. Shorter than 16 characters counts as not configured.
+export function cronSecret(): string | null {
+  const raw = (process.env.CRON_SECRET ?? "").trim();
+  return raw.length >= 16 ? raw : null;
+}
 export const isGoogleOAuthConfigured = () =>
   Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET);
 export const isGithubOAuthConfigured = () =>
