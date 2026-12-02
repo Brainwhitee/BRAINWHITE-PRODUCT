@@ -4,6 +4,8 @@ import { createSession, homeFor } from "@/lib/auth";
 import { audit } from "@/lib/audit";
 import { resolveOAuthUser } from "@/lib/domain/auth";
 import { appUrl } from "@/lib/config";
+import { clientIpFromRequest } from "@/lib/public-form";
+import { OAUTH_CALLBACK_LIMIT, OAUTH_CALLBACK_WINDOW_MS, rateLimitDb } from "@/lib/rate-limit";
 
 export async function GET(req: NextRequest) {
   const code = req.nextUrl.searchParams.get("code");
@@ -23,6 +25,10 @@ export async function GET(req: NextRequest) {
   };
 
   try {
+    // Per-IP cap on callback attempts: each successful signup creates a workspace.
+    const ipLimit = await rateLimitDb(`oauth:google:ip:${clientIpFromRequest(req)}`, OAUTH_CALLBACK_LIMIT, OAUTH_CALLBACK_WINDOW_MS);
+    if (!ipLimit.ok) return fail("google_rate_limited");
+
     if (!code || !state || state !== expectedState) return fail("google_state_invalid");
     if (!process.env.GOOGLE_CLIENT_ID || !process.env.GOOGLE_CLIENT_SECRET) {
       return fail("google_not_configured");
