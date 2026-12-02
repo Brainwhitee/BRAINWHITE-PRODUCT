@@ -64,7 +64,7 @@ afterEach(async () => {
   await testDb.project.deleteMany({ where: { id: { in: repos.map((r) => r.projectId) } } });
   await testDb.job.deleteMany({ where: { idempotencyKey: { in: locations.map((l) => `oss.index:${l}`) } } });
   await testDb.auditLog.deleteMany({ where: { actorId: { in: users } } });
-  await testDb.loginAttempt.deleteMany({ where: { key: { in: users.map((u) => `oss:new-repo:user:${u}`) } } });
+  await testDb.loginAttempt.deleteMany({ where: { key: { in: users.flatMap((u) => [`oss:new-repo:user:${u}`, `oss:repo-request:user:${u}`]) } } });
   await testDb.organisation.deleteMany({ where: { id: { in: orgs.splice(0) } } });
   users.length = 0;
   locations.length = 0;

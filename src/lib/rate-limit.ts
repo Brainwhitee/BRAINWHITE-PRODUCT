@@ -1,5 +1,6 @@
 // DB-backed rate limiting + login lockout. No in-process state, so it is correct
 // across serverless instances (Vercel) and survives restarts.
+import { randomUUID } from "crypto";
 import { db, type DbClient } from "./db";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -70,6 +71,19 @@ export async function recordLoginFailure(
 // Called after a successful login so one bad streak cannot lock out a real user.
 export async function clearLoginFailures(client: DbClient, key: string) {
   await client.loginAttempt.deleteMany({ where: { key } });
+}
+
+// Atomically adds one to the counter row for `key` (created at 1) and returns the new count. A single
+// INSERT ... ON CONFLICT DO UPDATE ... RETURNING, so concurrent callers on any instance each get a distinct count.
+// Callers put the window in the key (e.g. the UTC date); purgeOldAttempts removes rows a day after they start.
+export async function incrementCounter(client: DbClient, key: string): Promise<number> {
+  await purgeOldAttempts(client);
+  const rows = await client.$queryRaw<{ failures: number }[]>`
+    INSERT INTO "LoginAttempt" ("id", "key", "failures", "windowStartedAt", "updatedAt")
+    VALUES (${randomUUID()}, ${key}, 1, NOW(), NOW())
+    ON CONFLICT ("key") DO UPDATE SET "failures" = "LoginAttempt"."failures" + 1, "updatedAt" = NOW()
+    RETURNING "failures"`;
+  return Number(rows[0].failures);
 }
 
 // Keep the table bounded without a separate scheduler: drop rows untouched for a day.

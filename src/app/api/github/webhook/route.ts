@@ -4,6 +4,7 @@ import { db } from "@/lib/db";
 import { processGithubEvent } from "@/lib/domain/github";
 import { syncAuto } from "@/lib/analyser/incremental";
 import { changeFromPush } from "@/lib/analyser/sync-plan";
+import { SYSTEM_ORG_SLUG } from "@/lib/domain/oss";
 
 // GitHub App / repo webhook receiver. Signature is mandatory in production.
 export async function POST(req: NextRequest) {
@@ -22,7 +23,12 @@ export async function POST(req: NextRequest) {
   const payload = JSON.parse(raw);
   const full = payload.repository?.full_name;
   if (!full) return NextResponse.json({ ok: true, note: "no repository" });
-  const repos = await db.repository.findMany({ where: { source: "github", location: full } });
+  // Shared OSS copies (SYSTEM org / PUBLIC_SHARED) are never driven by webhooks: anyone can send a push for a public
+  // repo, and syncing one would run on the server's GitHub token. They are indexed only through the OSS job queue.
+  const system = await db.organisation.findUnique({ where: { slug: SYSTEM_ORG_SLUG }, select: { id: true } });
+  const repos = await db.repository.findMany({
+    where: { source: "github", location: full, visibility: { not: "PUBLIC_SHARED" }, ...(system ? { orgId: { not: system.id } } : {}) },
+  });
   const results: string[] = [];
   for (const r of repos) results.push(await processGithubEvent(r.orgId, event, payload));
 

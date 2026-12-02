@@ -84,6 +84,8 @@ function positiveIntEnv(name: string, fallback: number): number {
 export const ossMaxRepoMb = () => positiveIntEnv("OSS_MAX_REPO_MB", 300);
 /** New shared public repos accepted per rolling 24 hours, across all users. Default 50. */
 export const ossDailyNewRepos = () => positiveIntEnv("OSS_DAILY_NEW_REPOS", 50);
+/** OSS chat questions answered per UTC day across all users (the global AI budget). Default 2000. */
+export const ossChatDailyMax = () => positiveIntEnv("OSS_CHAT_DAILY_MAX", 2000);
 
 export const isEmailConfigured = () => Boolean(process.env.RESEND_API_KEY);
 export const isGoogleOAuthConfigured = () =>

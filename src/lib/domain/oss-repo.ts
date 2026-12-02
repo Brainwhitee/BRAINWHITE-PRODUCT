@@ -13,7 +13,10 @@ import { getOrCreateSystemOrg } from "@/lib/domain/oss";
 
 export const OSS_SYNC_JOB_TYPE = "repo.sync";
 export const OSS_USER_DAILY_NEW_REPOS = 3;
+/** Repo requests (new or already shared) per user per hour, checked before any GitHub call or audit write. */
+export const OSS_USER_HOURLY_REQUESTS = 30;
 const DAY_MS = 24 * 60 * 60 * 1000;
+const HOUR_MS = 60 * 60 * 1000;
 
 // GitHub owners are 1-39 letters, digits or hyphens; repo names are 1-100 of [A-Za-z0-9._-] and never "." or "..".
 const FULL_NAME = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/(?!\.{1,2}$)[A-Za-z0-9._-]{1,100}$/;
@@ -33,7 +36,7 @@ const githubRepoSchema = z.object({
 export type OssRequester = { id: string; status: string; githubUserId: string | null; githubTokenEnc: string | null };
 export type OssRepoErrorCode =
   | "disabled" | "unauthenticated" | "invalid" | "not_linked" | "github_auth" | "not_found" | "private"
-  | "archived" | "too_large" | "github_unavailable" | "user_quota" | "global_quota" | "conflict";
+  | "archived" | "too_large" | "github_unavailable" | "user_quota" | "global_quota" | "conflict" | "rate_limited";
 export type OssRepoResult =
   | { ok: true; data: { repositoryId: string; jobId: string; jobStatus: string; created: boolean } }
   | { ok: false; code: OssRepoErrorCode; error: string };
@@ -44,8 +47,8 @@ type Opts = { fetchImpl?: typeof fetch };
 
 /**
  * Adds a public GitHub repo to the shared OSS index, or reuses the existing shared copy. Quotas apply only to
- * repos that are new to the index: 3 per user per 24 h and OSS_DAILY_NEW_REPOS across all users. Every request
- * by a signed-in user is written to the SYSTEM org's audit log.
+ * repos that are new to the index: 3 per user per 24 h and OSS_DAILY_NEW_REPOS across all users. Each user gets
+ * OSS_USER_HOURLY_REQUESTS calls per hour; every call within that limit is written to the SYSTEM org's audit log.
  */
 export async function requestPublicRepoTx(
   client: DbClient,
@@ -55,6 +58,10 @@ export async function requestPublicRepoTx(
 ): Promise<OssRepoResult> {
   if (!isOssModeEnabled()) return fail("disabled", "Public repositories are not available.");
   if (!user || user.status !== "ACTIVE") return fail("unauthenticated", "Sign in to add a repository.");
+  // Before any GitHub call or audit row, so a scripted caller cannot turn this into unbounded writes and API calls.
+  if (!(await rateLimit(client, `oss:repo-request:user:${user.id}`, OSS_USER_HOURLY_REQUESTS, HOUR_MS)).ok) {
+    return fail("rate_limited", "Too many repository requests. Try again in an hour.");
+  }
   const system = await getOrCreateSystemOrg(client);
   const { result, target } = await handle(client, system.id, user, rawInput, opts);
   await client.auditLog.create({
@@ -97,7 +104,12 @@ async function handle(
   if (res.status === 401) return denied("github_auth", "Your GitHub connection has expired. Reconnect GitHub and try again.");
   if (res.status === 404) return denied("not_found", "That repository does not exist or is not public.");
   if (!res.ok) {
-    return denied("github_unavailable", rateLimitHint(res) ?? "GitHub could not check that repository. Try again later.");
+    // The lookup runs on the user's own GitHub token, so a server-side token hint would be wrong here.
+    const limited = rateLimitHint(res) !== null;
+    return denied(
+      "github_unavailable",
+      limited ? "Your GitHub account has reached its API rate limit. Try again later." : "GitHub could not check that repository. Try again later.",
+    );
   }
   const gh = githubRepoSchema.safeParse(await res.json().catch(() => null));
   if (!gh.success) return denied("github_unavailable", "GitHub returned an unexpected response. Try again later.");
