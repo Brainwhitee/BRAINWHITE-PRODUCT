@@ -99,7 +99,21 @@ export async function reserveLoginAttempt(
       if (count === 1) return { ok: true, attempt: 1 };
       continue;
     }
-    if (row.failures > threshold) return { ok: false, lockedUntil: new Date(now.getTime() + lockMs) };
+    if (row.failures > threshold) {
+      // Over the threshold but unlocked: the request holding the last slot has not called
+      // lockLoginIfExhausted yet, or it died before doing so. Set the lock here so the key cannot
+      // stay refused with no expiry. Only one caller sets it; the others read the winner's value.
+      const lockedUntil = new Date(now.getTime() + lockMs);
+      const { count } = await client.loginAttempt.updateMany({
+        where: { key, lockedUntil: null },
+        data: { lockedUntil },
+      });
+      if (count === 1) return { ok: false, lockedUntil };
+      const current = await client.loginAttempt.findUnique({ where: { key } });
+      if (current?.lockedUntil) return { ok: false, lockedUntil: current.lockedUntil };
+      // The row was cleared (successful login) or reset in between: reserve again.
+      continue;
+    }
     return { ok: true, attempt: row.failures };
   }
   return { ok: false, lockedUntil: new Date(Date.now() + lockMs) };

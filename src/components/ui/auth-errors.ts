@@ -18,10 +18,15 @@ const ERROR_MESSAGES: Record<string, string> = {
   verify_token_invalid: "This verification link is invalid or expired.",
   oauth_no_email: "Provider did not share an email. Use email sign-up instead.",
   oauth_no_account: "No account linked to this provider. Sign up instead.",
+  unauthorized: "Sign in to continue.",
 };
 
+// ?error= is attacker-controllable (anyone can send a crafted link), so an unknown code is never
+// echoed back as text; it gets one generic message.
+export const GENERIC_AUTH_ERROR = "Something went wrong while signing you in. Please try again.";
+
 export function mapError(code: string): string {
-  return ERROR_MESSAGES[code] ?? code.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+  return Object.hasOwn(ERROR_MESSAGES, code) ? ERROR_MESSAGES[code] : GENERIC_AUTH_ERROR;
 }
 
 // The login/signup pages pass ?error= through as initialError; it is a code, never display text.

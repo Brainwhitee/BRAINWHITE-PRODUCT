@@ -91,6 +91,30 @@ describe("Rate limiting", () => {
     });
   });
 
+  it("sets an expiring lock when the slot holder died before lockLoginIfExhausted, so the key is not refused forever", async () => {
+    await runInTransaction(async (tx: TestTransactionClient) => {
+      const key = `test-reserve-orphan-${Date.now()}`;
+      // Five slots are claimed; the fifth request crashes before calling lockLoginIfExhausted.
+      for (let i = 0; i < 5; i++) expect((await reserveLoginAttempt(tx, key, 5, 60 * 1000)).ok).toBe(true);
+      expect((await tx.loginAttempt.findUnique({ where: { key } }))?.lockedUntil).toBeNull();
+
+      const refused = await reserveLoginAttempt(tx, key, 5, 60 * 1000);
+      expect(refused.ok).toBe(false);
+      const row = await tx.loginAttempt.findUnique({ where: { key } });
+      expect(row?.lockedUntil?.getTime()).toBeGreaterThan(Date.now());
+      if (!refused.ok) expect(refused.lockedUntil.getTime()).toBe(row!.lockedUntil!.getTime());
+
+      // A second refusal reports the same lock instead of extending it.
+      const again = await reserveLoginAttempt(tx, key, 5, 60 * 1000);
+      if (again.ok) throw new Error("expected refusal");
+      expect(again.lockedUntil.getTime()).toBe(row!.lockedUntil!.getTime());
+
+      // Once that lock expires the next attempt starts a fresh streak.
+      await tx.loginAttempt.update({ where: { key }, data: { lockedUntil: new Date(Date.now() - 1000) } });
+      expect(await reserveLoginAttempt(tx, key, 5, 60 * 1000)).toEqual({ ok: true, attempt: 1 });
+    });
+  });
+
   it("different keys are independent", async () => {
     await runInTransaction(async (tx: TestTransactionClient) => {
       const key1 = `test-ind-${Date.now()}-1`;

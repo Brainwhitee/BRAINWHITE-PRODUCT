@@ -129,6 +129,27 @@ describe("Auth domain", () => {
       });
     });
 
+    it("lets the correct password in once the lock expires even if the threshold request never set the lock", async () => {
+      await runInTransaction(async (tx: TestTransactionClient) => {
+        const email = `orphan-${Date.now()}@example.com`;
+        const key = `login:${email}`;
+        await signupWithPassword(tx, { orgName: "Orphan Org", name: "Orphan User", email, password: "correct123" });
+        // State left behind when the request holding the last slot failed before locking.
+        await tx.loginAttempt.create({ data: { key, failures: LOGIN_LOCKOUT_THRESHOLD + 1, windowStartedAt: new Date() } });
+
+        const refused = await loginWithPassword(tx, { email, password: "correct123" });
+        expect(refused.ok).toBe(false);
+        if (!refused.ok) expect(refused.error).toContain("Too many failed attempts");
+        const row = await tx.loginAttempt.findUnique({ where: { key } });
+        expect(row?.lockedUntil?.getTime()).toBeGreaterThan(Date.now());
+
+        await tx.loginAttempt.update({ where: { key }, data: { lockedUntil: new Date(Date.now() - 1000) } });
+        const result = await loginWithPassword(tx, { email, password: "correct123" });
+        expect(result.ok).toBe(true);
+        expect(await tx.loginAttempt.findUnique({ where: { key } })).toBeNull();
+      });
+    });
+
     it("lets at most the threshold of 10 parallel wrong-password logins check the password, then locks", async () => {
       // Runs on the pooled client (not one transaction) so the requests really race.
       const email = `burst-${Date.now()}-${Math.floor(Math.random() * 1e6)}@example.com`;

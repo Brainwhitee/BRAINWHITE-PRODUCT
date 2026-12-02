@@ -39,9 +39,8 @@ export default function AuthSectionOne({ mode = "login", initialError }: AuthSec
   useEffect(() => {
     const urlError = searchParams.get("error");
     if (urlError && !initialError) {
-      const baseMsg = mapError(urlError);
-      const urlDesc = searchParams.get("error_description");
-      setError(urlDesc ? `${baseMsg}: ${urlDesc}` : baseMsg);
+      // error_description is free text anyone can put in a link, so it is never shown.
+      setError(mapError(urlError));
     }
   }, [searchParams, initialError]);
 
