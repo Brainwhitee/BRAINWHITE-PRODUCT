@@ -3,6 +3,7 @@ import { requirePermission } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { can } from "@/lib/rbac";
 import { computeMetrics } from "@/lib/domain/metrics";
+import { averagePct } from "@/lib/domain/path-progress";
 import { Shell } from "@/components/Shell";
 import { runJobsNow } from "../people/actions";
 import Card, { CardData } from "@/components/ui/course-design-cards";
@@ -24,13 +25,6 @@ import {
 } from "lucide-react";
 
 const COLORS = ["blue", "green", "orange", "red"];
-
-const stockAvatars = [
-  "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=100&h=100&fit=crop&crop=faces",
-  "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=100&h=100&fit=crop&crop=faces",
-  "https://images.unsplash.com/photo-1494790108377-be9c29b29330?w=100&h=100&fit=crop&crop=faces",
-  "https://images.unsplash.com/photo-1517841905240-472988babdf9?w=100&h=100&fit=crop&crop=faces",
-];
 
 export default async function Dashboard({
   searchParams,
@@ -184,21 +178,27 @@ export default async function Dashboard({
 
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
             {paths.slice(0, 3).map((p, idx) => {
-              const totalModules = p.sections ? p.sections.length : 0;
-              const activeCount = rows.filter((r) => r.a.pathId === p.id).length;
+              const pathRows = rows.filter((r) => r.a.pathId === p.id);
+              const activeCount = pathRows.length;
+              const avgCompletion = averagePct(pathRows.map((r) => r.m.learning.completionPct));
+              const people = pathRows.slice(0, 2).flatMap(({ a }) => {
+                const u = userMap.get(a.userId);
+                if (!u) return [];
+                return [{
+                  name: u.name,
+                  imgSrc: u.githubUsername ? `https://github.com/${u.githubUsername}.png?size=64` : undefined,
+                }];
+              });
               const cardData: CardData = {
                 id: p.id,
                 colorClass: COLORS[idx % COLORS.length],
                 date: p.type.replace(/_/g, " ").toLowerCase(),
                 title: p.title,
                 description: p.role ? `Role: ${p.role}` : "Core Curriculum Track",
-                progressPercent: p.status === "PUBLISHED" ? "100%" : "50%",
+                progressPercent: avgCompletion != null ? `${avgCompletion}%` : undefined,
                 progressValue: `${activeCount} in progress`,
                 countdownText: `${p.status.toLowerCase()}`,
-                imgSrc1: stockAvatars[idx % stockAvatars.length],
-                imgAlt1: "Mentor 1",
-                imgSrc2: stockAvatars[(idx + 1) % stockAvatars.length],
-                imgAlt2: "Mentor 2",
+                people,
                 href: `/paths/${p.id}`,
               };
               return <Card key={p.id} data={cardData} />;

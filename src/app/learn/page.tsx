@@ -23,13 +23,6 @@ export default async function Learn() {
   });
   const rows = await Promise.all(assignments.map(async (a) => ({ a, p: await assignmentProgress(a.id) })));
 
-  const stockAvatars = [
-    "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=100&h=100&fit=crop&crop=faces",
-    "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=100&h=100&fit=crop&crop=faces",
-    "https://images.unsplash.com/photo-1494790108377-be9c29b29330?w=100&h=100&fit=crop&crop=faces",
-    "https://images.unsplash.com/photo-1517841905240-472988babdf9?w=100&h=100&fit=crop&crop=faces",
-  ];
-
   return (
     <Shell user={me}>
       {/* Header Greeting */}
@@ -57,7 +50,7 @@ export default async function Learn() {
 
       {/* Course Cards Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-8">
-        {rows.map(({ a, p }, index) => {
+        {rows.map(({ a, p }) => {
           const nextItem = p.items.find((i) => i.mandatory && !p.done.has(i.id));
           const lastItem = a.progress[0]?.itemId;
           const upcoming = a.tasks.filter((t) => t.status !== "DONE").slice(0, 3);
@@ -75,12 +68,12 @@ export default async function Learn() {
             description: a.path.description || (a.path.role ? `Role: ${a.path.role}` : "Engineering Readiness Track"),
             progressPercent: `${p.pct}%`,
             progressValue: `${p.pct}%`,
-            imgSrc1: stockAvatars[index % stockAvatars.length],
-            imgAlt1: "Mentor",
-            imgSrc2: me.githubUsername
-              ? `https://github.com/${me.githubUsername}.png`
-              : stockAvatars[(index + 1) % stockAvatars.length],
-            imgAlt2: me.name,
+            people: [
+              {
+                name: me.name,
+                imgSrc: me.githubUsername ? `https://github.com/${me.githubUsername}.png` : undefined,
+              },
+            ],
             countdownText:
               upcoming.length > 0 ? `${upcoming.length} task${upcoming.length > 1 ? "s" : ""} due` : "Up to date",
             href: `/learn/${a.id}/${nextItem?.id ?? lastItem ?? ""}`,

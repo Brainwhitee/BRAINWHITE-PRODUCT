@@ -173,11 +173,6 @@ export function ShellClient({
                 {getInitials(user.name)}
               </div>
             )}
-            {/* Online status indicator */}
-            <span
-              className="absolute bottom-0 right-0 w-3 h-3 bg-emerald-500 border-2 border-white rounded-full ring-1 ring-emerald-600/20"
-              title="Online"
-            />
           </div>
 
           {/* User Name & Details */}
