@@ -112,20 +112,10 @@ async function filesStep(repo: Repo, s: Source, start: ImportCheckpoint, size: n
   const rest = s.files.filter((f) => lo === null || byPath(f.path, lo) > 0);
   const prev = new Map(s.existing.map((e) => [e.path, e]));
 
-  if (rest.length === 0) {
-    const stale = s.existing.filter((e) => inRange(e.path, null)).map((e) => e.id);
-    const staleSet = new Set(stale);
-    const kept = (await db.file.findMany({ where: { repoId: repo.id }, select: { id: true, path: true, contentHash: true } })).filter((f) => !staleSet.has(f.id));
-    const sha = s.src.sha ?? sha1(kept.map((f) => f.path + f.contentHash).sort().join(""));
-    const next = { ...cp, phase: "graph" as const, after: null, sha, seen: s.src.files.length };
-    return commit(next, async (tx) => {
-      if (stale.length) await tx.file.deleteMany({ where: { repoId: repo.id, id: { in: stale } } });
-      await tx.syncRun.update({ where: { id: cp.runId }, data: { progress: `Analyzing ${kept.length} files`, filesSeen: next.seen, filesSkipped: next.skipped, secretsRedacted: next.redacted } });
-    });
-  }
-
+  // The last batch also finishes the phase, so a file phase that fits in one invocation downloads the source once.
   const files = rest.slice(0, size);
-  const hi = files[files.length - 1].path;
+  const last = files.length === rest.length;
+  const hi = last ? null : files[files.length - 1].path;
   let skipped = 0;
   let redacted = 0;
   const rows: { path: string; language: string; content: string; contentHash: string; lineCount: number; redactions: number }[] = [];
@@ -149,14 +139,27 @@ async function filesStep(repo: Repo, s: Source, start: ImportCheckpoint, size: n
     const p = prev.get(r.path);
     return !p || p.contentHash !== r.contentHash || p.redactions !== r.redactions || p.deletedAt !== null;
   });
+  let next: ImportCheckpoint = { ...cp, after: hi, skipped: cp.skipped + skipped, redacted: cp.redacted + redacted };
+  let finished = 0;
+  if (last) {
+    const drop = new Set(stale);
+    const earlier = (await db.file.findMany({ where: { repoId: repo.id }, select: { id: true, path: true, contentHash: true } })).filter((f) => !drop.has(f.id) && !keep.has(f.path));
+    const kept = [...earlier, ...rows];
+    finished = kept.length;
+    next = { ...next, phase: "graph", sha: s.src.sha ?? sha1(kept.map((f) => f.path + f.contentHash).sort().join("")), seen: s.src.files.length };
+  }
   const done = s.files.length - rest.length + files.length;
-  const next = { ...cp, after: hi, skipped: cp.skipped + skipped, redacted: cp.redacted + redacted };
   await commit(next, async (tx) => {
     const fresh = changed.filter((r) => !prev.has(r.path));
     if (fresh.length) await tx.file.createMany({ data: fresh.map((r) => ({ repoId: repo.id, ...r })) });
     for (const r of changed) if (prev.has(r.path)) await tx.file.update({ where: { id: prev.get(r.path)!.id }, data: { ...r, deletedAt: null } });
     if (stale.length) await tx.file.deleteMany({ where: { repoId: repo.id, id: { in: stale } } });
-    await tx.syncRun.update({ where: { id: cp.runId }, data: { progress: `Reading files ${done}/${s.files.length}` } });
+    await tx.syncRun.update({
+      where: { id: cp.runId },
+      data: last
+        ? { progress: `Analyzing ${finished} files`, filesSeen: next.seen, filesSkipped: next.skipped, secretsRedacted: next.redacted }
+        : { progress: `Reading files ${done}/${s.files.length}` },
+    });
   });
 }
 
