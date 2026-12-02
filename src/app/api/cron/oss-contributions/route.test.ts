@@ -29,8 +29,13 @@ async function openContribution() {
   projects.push(project.id);
   const location = `acme/cron-${tag()}`;
   const repo = await testDb.repository.create({ data: { orgId: system.id, projectId: project.id, name: location, source: "github", location, visibility: "PUBLIC_SHARED" } });
+  // Last touched a minute ago: the route only polls rows with updatedAt strictly before the run started, so a row
+  // written in the same millisecond as the request would (correctly) wait for the next run and make this flaky.
   const c = await testDb.contribution.create({
-    data: { userId: user.id, repoId: repo.id, issueNumber: 3, issueTitle: "Fix", status: "PR_OPENED", prNumber: 9, prUrl: `https://github.com/${location}/pull/9` },
+    data: {
+      userId: user.id, repoId: repo.id, issueNumber: 3, issueTitle: "Fix", status: "PR_OPENED", prNumber: 9,
+      prUrl: `https://github.com/${location}/pull/9`, updatedAt: new Date(Date.now() - 60_000),
+    },
   });
   return { c, location };
 }
