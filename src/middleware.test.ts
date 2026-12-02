@@ -12,7 +12,7 @@ function call(path: string, cookie?: string) {
 }
 
 describe("middleware public API paths", () => {
-  it.each(["/api/book-demo", "/api/support-chat"])("lets logged-out requests through to %s", (path) => {
+  it.each(["/api/book-demo", "/api/support-chat", "/api/cron/oss-contributions"])("lets logged-out requests through to %s", (path) => {
     const res = call(path);
     expect(res.status).toBe(200);
     expect(res.headers.get("location")).toBeNull();
