@@ -72,6 +72,19 @@ export function isOssModeEnabled(): boolean {
   return parsed.data === "true";
 }
 
+// OSS caps. Unset or empty uses the default; anything that is not a positive whole number throws.
+function positiveIntEnv(name: string, fallback: number): number {
+  const raw = (process.env[name] ?? "").trim();
+  if (raw === "") return fallback;
+  const parsed = z.coerce.number().int().positive().max(1_000_000).safeParse(raw);
+  if (!parsed.success) throw new Error(`${name} must be a positive whole number`);
+  return parsed.data;
+}
+/** Largest public repo (GitHub's reported size, in MB) that may be added to the shared index. Default 300. */
+export const ossMaxRepoMb = () => positiveIntEnv("OSS_MAX_REPO_MB", 300);
+/** New shared public repos accepted per rolling 24 hours, across all users. Default 50. */
+export const ossDailyNewRepos = () => positiveIntEnv("OSS_DAILY_NEW_REPOS", 50);
+
 export const isEmailConfigured = () => Boolean(process.env.RESEND_API_KEY);
 export const isGoogleOAuthConfigured = () =>
   Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET);

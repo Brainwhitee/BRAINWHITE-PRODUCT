@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { notFound } from "next/navigation";
 import type { ContributionStatus } from "@prisma/client";
 import { requireUser } from "@/lib/auth";
@@ -29,7 +30,10 @@ export default async function OssRepoPage({ params }: { params: Promise<{ repoId
   return (
     <Shell user={me}>
       <h1 className="text-xl font-semibold">{loc.owner}/{loc.name}</h1>
-      <p className="mb-6 text-sm text-slate-500">Pick a starter issue, work on it in a sandbox, then link your pull request.</p>
+      <p className="mb-6 text-sm text-slate-500">
+        Pick a starter issue, work on it in a sandbox, then link your pull request.{" "}
+        <Link href={`/oss/${repoId}/explore`} className="underline">Explore the code</Link>
+      </p>
 
       {contributions.length > 0 && (
         <section className="mb-8 space-y-3">

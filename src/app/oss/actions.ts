@@ -4,12 +4,13 @@ import { notFound, redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { db } from "@/lib/db";
-import { requireUser } from "@/lib/auth";
+import { getUser, requireUser } from "@/lib/auth";
 import { audit } from "@/lib/audit";
 import { rateLimitDb } from "@/lib/rate-limit";
 import {
   ContributionError, codespacesUrl, githubDevUrl, linkContributionPr, markSandboxOpened, parseRepoLocation, startContribution,
 } from "@/lib/domain/contributions";
+import { requestPublicRepoTx } from "@/lib/domain/oss-repo";
 import type { FormState } from "../actions";
 
 const id = z.string().trim().min(1).max(64);
@@ -71,4 +72,36 @@ export async function openSandboxAction(fd: FormData): Promise<void> {
   }
   if (!location) notFound();
   redirect(p.data.target === "codespaces" ? codespacesUrl(location.owner, location.name) : githubDevUrl(location.owner, location.name));
+}
+
+export type PublicRepoRequestState =
+  | { ok: true; repositoryId: string; queued: boolean; message: string }
+  | { ok: false; error: string };
+
+// OSS mode entry point: add a public GitHub repo ("owner/name") to the shared index. Session, flag, GitHub link,
+// validation, quotas and audit are all enforced server-side in requestPublicRepoTx.
+export async function requestPublicRepo(ownerName: unknown): Promise<PublicRepoRequestState> {
+  const result = await requestPublicRepoTx(db, await getUser(), ownerName);
+  if (!result.ok) return { ok: false, error: result.error };
+  const { repositoryId, created, jobStatus } = result.data;
+  const queued = jobStatus === "QUEUED" || jobStatus === "RUNNING";
+  const message = created
+    ? "Repository added. Indexing is queued."
+    : queued
+      ? "This repository is already shared. Indexing is queued."
+      : "This repository is already shared.";
+  return { ok: true, repositoryId, queued, message };
+}
+
+// Form wrapper for the /oss landing page. The message reports the repository's real indexing state, so a job that
+// is queued but not picked up by any worker reads as "not started" rather than as progress.
+export async function requestRepoFormAction(_: FormState, fd: FormData): Promise<FormState> {
+  const result = await requestPublicRepo(fd.get("repo"));
+  if (!result.ok) return { error: result.error };
+  const repo = await db.repository.findUnique({ where: { id: result.repositoryId }, select: { syncStatus: true } });
+  revalidatePath("/oss");
+  if (repo?.syncStatus === "HEALTHY") return { message: "This repository is already indexed and listed below." };
+  if (repo?.syncStatus === "RUNNING") return { message: "Indexing is in progress. The repository appears below when it finishes." };
+  if (repo?.syncStatus === "FAILED") return { message: "Indexing this repository failed earlier. It has been queued again." };
+  return { message: "Queued for indexing. Indexing has not started yet; the repository appears below once it is indexed." };
 }

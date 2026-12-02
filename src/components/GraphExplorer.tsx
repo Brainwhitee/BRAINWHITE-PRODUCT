@@ -5,7 +5,8 @@ import { layoutGraph, NODE_H, NODE_W, type GraphData, type GraphLevel, type Posi
 type Crumb = { level: GraphLevel; focus: string | null; title: string };
 const KIND_COLOR: Record<string, string> = { module: "#4f46e5", file: "#0f766e", symbol: "#b45309" };
 
-export function GraphExplorer({ repoId }: { repoId: string }) {
+// apiBase selects the read path: "/api" (org-scoped, graphAccess) or "/api/oss" (shared public repos).
+export function GraphExplorer({ repoId, apiBase = "/api" }: { repoId: string; apiBase?: "/api" | "/api/oss" }) {
   const [trail, setTrail] = useState<Crumb[]>([{ level: "module", focus: null, title: "Modules" }]);
   const [data, setData] = useState<GraphData | null>(null);
   const [err, setErr] = useState("");
@@ -17,12 +18,12 @@ export function GraphExplorer({ repoId }: { repoId: string }) {
     let live = true;
     setData(null); setErr(""); setSel(null); setCode(null);
     const q = new URLSearchParams({ repoId, level: cur.level, ...(cur.focus ? { focus: cur.focus } : {}) });
-    fetch(`/api/graph?${q}`)
+    fetch(`${apiBase}/graph?${q}`)
       .then(async (r) => (r.ok ? r.json() : Promise.reject(new Error((await r.json().catch(() => ({}))).error ?? r.statusText))))
       .then((d: GraphData) => live && setData(d))
       .catch((e: Error) => live && setErr(e.message));
     return () => { live = false; };
-  }, [repoId, cur.level, cur.focus]);
+  }, [repoId, apiBase, cur.level, cur.focus]);
 
   const layout = useMemo(() => (data ? layoutGraph(data.nodes, data.edges) : null), [data]);
   const pos = useMemo(() => new Map(layout?.nodes.map((n) => [n.id, n]) ?? []), [layout]);
@@ -35,14 +36,14 @@ export function GraphExplorer({ repoId }: { repoId: string }) {
   const select = useCallback(async (n: Positioned) => {
     setSel(n); setCode(null);
     if (!n.filePath) return;
-    const r = await fetch(`/api/code?${new URLSearchParams({ repoId, path: n.filePath })}`);
+    const r = await fetch(`${apiBase}/code?${new URLSearchParams({ repoId, path: n.filePath })}`);
     if (!r.ok) return;
     const f = (await r.json()) as { content: string };
     const all = f.content.split("\n");
     const from = Math.max(1, (n.startLine ?? 1) - 1);
     const to = n.endLine ? Math.min(all.length, n.endLine + 1) : Math.min(all.length, from + 40);
     setCode({ lines: all.slice(from - 1, Math.min(to, from + 80)), from });
-  }, [repoId]);
+  }, [repoId, apiBase]);
 
   return (
     <div>
