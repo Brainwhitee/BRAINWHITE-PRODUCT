@@ -25,11 +25,16 @@ export default async function Missions({ searchParams }: { searchParams: Promise
           <h1 className="text-xl font-bold tracking-tight text-slate-950">Missions</h1>
           <p className="mt-0.5 text-sm text-slate-500">One service, one real task and a rubric your mentor accepts against.</p>
         </div>
-        {canManage && (
-          <Link href="/missions/new" className="rounded-md bg-slate-950 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800">
-            New mission
+        <div className="flex flex-wrap items-center gap-3">
+          <Link href="/missions/reviews" className="rounded-md border border-slate-300 px-4 py-2 text-sm font-medium text-slate-950 hover:bg-slate-50">
+            Evidence to review
           </Link>
-        )}
+          {canManage && (
+            <Link href="/missions/new" className="rounded-md bg-slate-950 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800">
+              New mission
+            </Link>
+          )}
+        </div>
       </div>
 
       {!r.ok ? (

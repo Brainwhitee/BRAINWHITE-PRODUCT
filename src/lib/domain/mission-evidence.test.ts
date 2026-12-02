@@ -1,7 +1,7 @@
 import { describe, it, expect, afterEach } from "vitest";
 import { runInTransaction, testDb, type TestTransactionClient } from "tests/setup";
 import { createMission, publishMission, reviseMission, type MissionActor } from "@/lib/domain/missions";
-import { decideEvidence, parseGithubPrUrl, submitEvidence } from "@/lib/domain/mission-evidence";
+import { decideEvidence, getEvidenceForReview, learnerMissions, parseGithubPrUrl, reviewQueue, submitEvidence } from "@/lib/domain/mission-evidence";
 
 type Db = TestTransactionClient | typeof testDb;
 let n = 0;
@@ -196,5 +196,31 @@ describe("decideEvidence", () => {
     expect(results.filter((r) => !r.ok)[0]).toMatchObject({ error: "conflict" });
     expect(await testDb.missionDecision.count({ where: { evidenceId: ev.id } })).toBe(1);
     expect(await testDb.auditLog.count({ where: { orgId: s.org.id, action: "mission.evidence_decided" } })).toBe(1);
+  });
+});
+
+
+describe("review and learner reads", () => {
+  it("scope the queue, the review page and the learner view to the right people", async () => {
+    await runInTransaction(async (tx) => {
+      const s = await seed(tx, "read");
+      const b = await seed(tx, "read-b");
+      const ev = await submitted(tx, s);
+      const ids = async (me: MissionActor) => (await reviewQueue(tx, me)).map((r) => r.id);
+      expect(await ids(s.mentor)).toEqual([ev.id]);
+      expect(await ids(s.manager)).toEqual([ev.id]);
+      expect(await ids(s.otherMentor)).toEqual([]);
+      expect(await ids(b.manager)).toEqual([]);
+      expect(await ids(s.learner)).toEqual([]);
+      expect(await getEvidenceForReview(tx, s.mentor, ev.id)).toMatchObject({ ok: true, value: { latest: true, learnerName: "CANDIDATE" } });
+      expect(await getEvidenceForReview(tx, s.otherMentor, ev.id)).toMatchObject({ ok: false, error: "forbidden" });
+      expect(await getEvidenceForReview(tx, b.manager, ev.id)).toMatchObject({ ok: false, error: "not_found" });
+      const mine = await learnerMissions(tx, s.learner, s.assignment.id);
+      expect(mine.ok && mine.value.map((x) => [x.mission.id, x.history.map((h) => h.version)])).toEqual([[s.mission.id, [1]]]);
+      expect(await learnerMissions(tx, s.otherLearner, s.assignment.id)).toMatchObject({ ok: false, error: "not_found" });
+      expect(await learnerMissions(tx, b.learner, s.assignment.id)).toMatchObject({ ok: false, error: "not_found" });
+      await decideEvidence(tx, s.mentor, ev.id, { outcome: "ACCEPTED", criteria: marks(s) });
+      expect(await ids(s.mentor)).toEqual([]);
+    });
   });
 });
