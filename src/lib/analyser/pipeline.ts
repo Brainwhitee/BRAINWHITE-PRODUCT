@@ -322,7 +322,7 @@ export async function syncRepository(repoId: string): Promise<string> {
 
     // ---- 7. Synthesize Module & Repository Architectural Profiles with AI support ----
     await progress("Generating architectural blueprint");
-    const stats = newStats();
+    const stats = newStats({ orgId: repo.orgId });
     const modules = await db.module.findMany({ where: { repoId }, include: { files: true } });
     const modSummaries: string[] = [];
 
@@ -358,7 +358,7 @@ export async function syncRepository(repoId: string): Promise<string> {
             ],
             maxTokens: 140,
             timeoutMs: 6000,
-          });
+          }, stats.ctx);
           if (aiResult.text) {
             stats.calls++;
             await db.module.update({ where: { id: m.id }, data: { summary: aiResult.text } });

@@ -71,7 +71,7 @@ export async function POST(req: NextRequest) {
       messages,
       maxTokens: 500,
       temperature: 0.3,
-    });
+    }, { orgId: null, userId: null }); // public widget: no org or user
     if (text) return NextResponse.json({ answer: text });
   } catch (err) {
     console.error("[support-chat] AI call failed:", err instanceof Error ? err.message : "unknown error");

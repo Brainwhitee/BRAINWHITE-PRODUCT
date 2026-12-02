@@ -1,10 +1,12 @@
-import { callAi, isAiConfigured } from "../ai";
+import { callAi, isAiConfigured, type AiCallContext } from "../ai";
 
-export type LlmStats = { calls: number; budget: number; failures: number };
-export const newStats = (): LlmStats => ({
+// ctx attributes the import's AI calls to its org in the AiUsage ledger.
+export type LlmStats = { calls: number; budget: number; failures: number; ctx: AiCallContext };
+export const newStats = (ctx: AiCallContext = {}): LlmStats => ({
   calls: 0,
   budget: Number(process.env.MAX_LLM_SUMMARIES ?? 15),
   failures: 0,
+  ctx,
 });
 
 export const llmEnabled = () => isAiConfigured();
@@ -30,7 +32,7 @@ async function callLlm(
       maxTokens: 250,
       temperature: 0.2,
       timeoutMs: 12000,
-    });
+    }, stats.ctx);
     if (!text) {
       stats.failures++;
       return null;

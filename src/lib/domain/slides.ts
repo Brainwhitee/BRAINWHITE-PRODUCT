@@ -203,7 +203,7 @@ export async function generateSlides(input: GenerateSlidesInput): Promise<SlideD
       maxTokens: 3500,
       temperature: 0.3,
       timeoutMs: 35000,
-    });
+    }, { orgId: input.orgId, userId: input.userId, usageTask: "slides" });
 
     if (result.text) {
       let parsed: ParsedDeck | undefined;

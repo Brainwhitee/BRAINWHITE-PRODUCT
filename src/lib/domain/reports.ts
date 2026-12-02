@@ -51,7 +51,7 @@ export function numbersGrounded(text: string, facts: string) {
   return (text.match(/\d+(?:\.\d+)?/g) ?? []).every((x) => allowed.has(x));
 }
 
-async function llmNarrative(m: Metrics, base: string): Promise<string | null> {
+async function llmNarrative(m: Metrics, base: string, ctx: { orgId: string; userId: string }): Promise<string | null> {
   if (!isAiConfigured()) return null;
   const facts = JSON.stringify(m);
   try {
@@ -70,7 +70,7 @@ async function llmNarrative(m: Metrics, base: string): Promise<string | null> {
       ],
       maxTokens: 900,
       temperature: 0.1,
-    });
+    }, ctx);
     return text && numbersGrounded(text, facts + base) ? text.trim() : null;
   } catch {
     return null;
@@ -83,7 +83,7 @@ export async function generateReport(assignmentId: string, type: "WEEKLY" | "FIN
   const start = type === "FINAL" ? a.startDate : new Date(end.getTime() - 7 * DAY);
   const m = await computeMetrics(assignmentId, start, end);
   const base = templateNarrative(m, type);
-  const narrative = (await llmNarrative(m, base)) ?? base;
+  const narrative = (await llmNarrative(m, base, { orgId: a.orgId, userId: a.userId })) ?? base;
   const report = await db.report.create({
     data: { orgId: a.orgId, assignmentId, type, periodStart: start, periodEnd: end, metrics: JSON.stringify(m), narrative },
   });

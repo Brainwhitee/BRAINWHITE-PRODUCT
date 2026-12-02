@@ -1,6 +1,9 @@
 // Multi-provider AI Gateway supporting NVIDIA NIM, Google Gemini, Groq, xAI (Grok), and Anthropic.
 // Automatically splits workloads across providers to maximize free quotas and provides automatic failover.
 
+import { db } from "./db";
+import { recordAiUsage, type AiUsageTask } from "./domain/ai-usage";
+
 export type AiTask = "summary" | "chat" | "report" | "public_chat";
 
 export type ChatMessage = {
@@ -32,6 +35,10 @@ export type AiUsage = {
 };
 
 export type AiResult = { text: string | null; providerUsed?: ProviderName; usage: AiUsage | null };
+
+// Who the call is for, used only for the AiUsage ledger. orgId/userId are omitted for the public
+// support chat. usageTask labels calls that route as another task (slides and diagrams route as "summary").
+export type AiCallContext = { orgId?: string | null; userId?: string | null; usageTask?: AiUsageTask };
 
 // Overall wall-clock budget per task. The chain stops when this is spent.
 export const TASK_DEADLINE_MS: Record<AiTask, number> = {
@@ -287,13 +294,34 @@ function logAiCall(entry: {
 }
 
 // Execute AI call with automatic multi-provider failover, bounded by an overall deadline
-// and MAX_AI_ATTEMPTS.
-export async function callAi(options: AiRequestOptions): Promise<AiResult> {
+// and MAX_AI_ATTEMPTS. Every call that reached a provider writes one AiUsage row (best-effort).
+export async function callAi(options: AiRequestOptions, context: AiCallContext = {}): Promise<AiResult> {
+  const result = await runChain(options);
+  if (result.lastAttempt) {
+    await recordAiUsage(db, {
+      orgId: context.orgId ?? null,
+      userId: context.userId ?? null,
+      task: context.usageTask ?? options.task,
+      provider: result.lastAttempt.provider,
+      model: result.lastAttempt.model,
+      inputTokens: result.usage?.inputTokens ?? null,
+      outputTokens: result.usage?.outputTokens ?? null,
+      latencyMs: result.latencyMs,
+      ok: result.usage !== null,
+    });
+  }
+  const { text, providerUsed, usage } = result;
+  return providerUsed ? { text, providerUsed, usage } : { text, usage };
+}
+
+type ChainResult = AiResult & { lastAttempt: Attempt | null; latencyMs: number };
+
+async function runChain(options: AiRequestOptions): Promise<ChainResult> {
   const maxTokens = options.maxTokens ?? 700;
   const temperature = options.temperature ?? 0.2;
   const attempts = buildAttempts(options, maxTokens, temperature).slice(0, MAX_AI_ATTEMPTS);
   if (attempts.length === 0) {
-    return { text: null, usage: null };
+    return { text: null, usage: null, lastAttempt: null, latencyMs: 0 };
   }
 
   const started = Date.now();
@@ -301,6 +329,7 @@ export async function callAi(options: AiRequestOptions): Promise<AiResult> {
   const deadline = started + (options.deadlineMs ?? Math.max(TASK_DEADLINE_MS[options.task], options.timeoutMs ?? 0));
   let tried = 0;
   let deadlineHit = false;
+  let lastAttempt: Attempt | null = null;
 
   for (const attempt of attempts) {
     const remaining = deadline - Date.now();
@@ -309,6 +338,7 @@ export async function callAi(options: AiRequestOptions): Promise<AiResult> {
       break;
     }
     tried++;
+    lastAttempt = attempt;
     const result = await attempt.run(Math.min(perAttemptMs, remaining));
     if (result) {
       const usage: AiUsage = {
@@ -319,20 +349,21 @@ export async function callAi(options: AiRequestOptions): Promise<AiResult> {
         latencyMs: Date.now() - started,
       };
       logAiCall({ task: options.task, ok: true, attempts: tried, deadlineHit, ...usage });
-      return { text: result.text, providerUsed: attempt.provider, usage };
+      return { text: result.text, providerUsed: attempt.provider, usage, lastAttempt, latencyMs: usage.latencyMs };
     }
   }
 
+  const latencyMs = Date.now() - started;
   logAiCall({
     task: options.task,
     ok: false,
     attempts: tried,
     deadlineHit: deadlineHit || deadline - Date.now() < MIN_ATTEMPT_MS,
-    latencyMs: Date.now() - started,
+    latencyMs,
     provider: null,
     model: null,
     inputTokens: null,
     outputTokens: null,
   });
-  return { text: null, usage: null };
+  return { text: null, usage: null, lastAttempt, latencyMs };
 }

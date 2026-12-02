@@ -8,7 +8,13 @@ import { retrieve } from "@/lib/domain/retrieve";
 import { callAi, isAiConfigured, type ChatMessage } from "@/lib/ai";
 import { enforceShape, fallbackAnswer, systemPrompt } from "@/lib/domain/chat-prompt";
 
-async function askAi(question: string, level: string, context: string, history: { role: string; content: string }[]) {
+async function askAi(
+  me: { id: string; orgId: string },
+  question: string,
+  level: string,
+  context: string,
+  history: { role: string; content: string }[]
+) {
   const messages: ChatMessage[] = [
     { role: "system", content: systemPrompt(level) },
     ...history.slice(-6).map((h) => ({
@@ -23,7 +29,7 @@ async function askAi(question: string, level: string, context: string, history: 
     messages,
     maxTokens: 750,
     temperature: 0.2,
-  });
+  }, { orgId: me.orgId, userId: me.id });
 
   return text;
 }
@@ -90,7 +96,7 @@ export async function POST(req: NextRequest) {
   let answer: string | null = null;
   if (isAiConfigured() && snippets.length) {
     try {
-      answer = await askAi(question, me.experienceLevel, context, history);
+      answer = await askAi(me, question, me.experienceLevel, context, history);
     } catch (err) {
       // The user gets the retrieval-only fallback below; log the error class only.
       console.error(`[chat] AI answer failed: ${err instanceof Error ? err.name : "unknown"}`);
