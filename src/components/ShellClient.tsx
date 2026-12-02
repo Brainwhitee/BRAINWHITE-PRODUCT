@@ -7,16 +7,9 @@ import { can, type Permission } from "@/lib/rbac";
 import { SidebarNav, MobileNavToggle, type NavItemConfig } from "./SidebarNav";
 import { LogOut, Mail, Loader2, X } from "lucide-react";
 import { ThemeToggle } from "./app-fx";
+import type { ShellUser } from "./shell-user";
 
-export interface ShellUser {
-  id?: string;
-  name: string;
-  role: string;
-  email?: string;
-  emailVerifiedAt?: string | Date | null;
-  githubUsername?: string | null;
-  org: { name: string; slug?: string };
-}
+export type { ShellUser };
 
 export function ShellClient({
   user,
@@ -68,7 +61,7 @@ export function ShellClient({
 
 
   // Email verification banner for unverified users
-  const isVerified = user.emailVerifiedAt !== undefined && user.emailVerifiedAt !== null;
+  const isVerified = user.emailVerified;
   const [verifiedLocally, setVerifiedLocally] = useState(false);
   const [dismissed, setDismissed] = useState(false);
   const [resending, setResending] = useState(false);
