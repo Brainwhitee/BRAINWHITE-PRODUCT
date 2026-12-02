@@ -128,7 +128,7 @@ export async function loginWithPassword(
 
 // ---------- Password reset ----------
 
-// Always returns ok:true â€” never reveals whether an address has an account.
+// Always returns ok:true — never reveals whether an address has an account.
 export async function requestPasswordReset(
   client: DbClient,
   email: string
