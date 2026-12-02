@@ -5,13 +5,12 @@ import { can } from "@/lib/rbac";
 import { computeMetrics } from "@/lib/domain/metrics";
 import { Shell } from "@/components/Shell";
 import { runJobsNow } from "../people/actions";
+import { progressNotes } from "@/lib/domain/progress-notes";
 import Card, { CardData } from "@/components/ui/course-design-cards";
 import {
   Users,
   Rocket,
-  AlertTriangle,
   MailCheck,
-  CheckCircle2,
   GitPullRequest,
   Clock,
   ArrowRight,
@@ -79,7 +78,7 @@ export default async function Dashboard({
             Engineering Overview
           </h1>
           <p className="text-xs text-slate-500 mt-0.5">
-            Cohort progress, pull request health, and developer onboarding telemetry.
+            Learner progress, tasks and pull requests across your team.
           </p>
         </div>
 
@@ -88,10 +87,10 @@ export default async function Dashboard({
             <button
               type="submit"
               className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-xl bg-black text-white text-xs font-semibold hover:bg-slate-800 transition-all duration-150 shadow-2xs cursor-pointer"
-              title="Trigger automated deadline reminders, weekly summaries, and risk audits"
+              title="Send due-date reminders and generate weekly reports now"
             >
               <Play className="size-3 fill-current" />
-              <span>Run Background Jobs</span>
+              <span>Run reminders and reports now</span>
             </button>
           </form>
         )}
@@ -129,23 +128,21 @@ export default async function Dashboard({
           </div>
         </div>
 
-        {/* Metric 3: At Risk */}
+        {/* Metric 3: Needs a check-in */}
         <div className="relative overflow-hidden rounded-2xl bg-white p-5 border border-slate-200/80 shadow-xs hover:shadow-md transition-shadow">
-          <div className={`w-10 h-10 rounded-xl flex items-center justify-center font-bold ${
-            atRisk > 0 ? "bg-red-50 text-red-600" : "bg-emerald-50 text-emerald-600"
-          }`}>
-            {atRisk > 0 ? <AlertTriangle className="size-5" /> : <CheckCircle2 className="size-5" />}
+          <div className="w-10 h-10 rounded-xl bg-slate-100 text-slate-700 flex items-center justify-center font-bold">
+            <Clock className="size-5" />
           </div>
           <div className="mt-4">
-            <div className={`text-2xl font-bold tracking-tight ${atRisk > 0 ? "text-red-600" : "text-slate-950"}`}>
+            <div className="text-2xl font-bold tracking-tight text-slate-950">
               {atRisk}
             </div>
-            <div className="text-xs font-semibold text-slate-500 mt-0.5">Candidates At Risk</div>
+            <div className="text-xs font-semibold text-slate-500 mt-0.5">Learners to check in with</div>
           </div>
           <div className="mt-3 pt-3 border-t border-slate-100 text-[11px] text-slate-500 flex items-center justify-between">
-            <span>Risk threshold</span>
+            <span>Past due or inactive</span>
             <Link href="/dashboard?risk=1" className="font-semibold text-indigo-700 hover:underline">
-              Filter at risk →
+              Show these →
             </Link>
           </div>
         </div>
@@ -160,7 +157,7 @@ export default async function Dashboard({
             <div className="text-xs font-semibold text-slate-500 mt-0.5">Pending Invitations</div>
           </div>
           <div className="mt-3 pt-3 border-t border-slate-100 text-[11px] text-slate-500 flex items-center justify-between">
-            <span>Candidate queue</span>
+            <span>Awaiting acceptance</span>
             <Link href="/team" className="font-semibold text-indigo-700 hover:underline">
               Manage team →
             </Link>
@@ -213,7 +210,7 @@ export default async function Dashboard({
         <div className="p-4 sm:p-5 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <Activity className="size-4 text-slate-700" />
-            <h2 className="font-bold text-slate-950 text-base">Cohort Performance & Progress</h2>
+            <h2 className="font-bold text-slate-950 text-base">Learner progress</h2>
           </div>
 
           {/* Filter Pills */}
@@ -226,18 +223,17 @@ export default async function Dashboard({
                   : "bg-slate-100 text-slate-600 hover:bg-slate-200"
               }`}
             >
-              All Cohorts
+              All learners
             </Link>
             <Link
               href="/dashboard?risk=1"
               className={`px-3 py-1.5 rounded-lg font-semibold transition-colors flex items-center gap-1.5 ${
                 sp.risk === "1"
-                  ? "bg-red-600 text-white shadow-2xs"
-                  : "bg-red-50 text-red-700 hover:bg-red-100 border border-red-200/50"
+                  ? "bg-black text-white shadow-2xs"
+                  : "bg-slate-100 text-slate-600 hover:bg-slate-200"
               }`}
             >
-              <AlertTriangle className="size-3" />
-              <span>At Risk ({atRisk})</span>
+              <span>Needs a check-in ({atRisk})</span>
             </Link>
             {paths.map((p) => (
               <Link
@@ -260,14 +256,14 @@ export default async function Dashboard({
           <table className="w-full text-left text-sm">
             <thead className="bg-slate-50/80 text-[11px] font-bold uppercase tracking-wider text-slate-500 border-b border-slate-100">
               <tr>
-                <th className="px-4 py-3.5">Candidate</th>
+                <th className="px-4 py-3.5">Learner</th>
                 <th className="px-4 py-3.5">Assigned Track</th>
                 <th className="px-4 py-3.5">Curriculum</th>
                 <th className="px-4 py-3.5">Tasks Done</th>
                 <th className="px-4 py-3.5">On-Time</th>
-                <th className="px-4 py-3.5">Avg PR Quality</th>
+                <th className="px-4 py-3.5">PR review rounds</th>
                 <th className="px-4 py-3.5">Last Active</th>
-                <th className="px-4 py-3.5">Status & Risk</th>
+                <th className="px-4 py-3.5">Status</th>
                 <th className="px-4 py-3.5 text-right">Actions</th>
               </tr>
             </thead>
@@ -276,15 +272,15 @@ export default async function Dashboard({
                 <tr>
                   <td colSpan={9} className="px-6 py-12 text-center text-slate-500">
                     <Users className="size-8 mx-auto text-slate-300 mb-2" />
-                    <p className="font-semibold text-slate-800">No active candidate onboardings match this filter.</p>
+                    <p className="font-semibold text-slate-800">No active learners match this filter.</p>
                     <p className="text-xs text-slate-500 mt-1">Publish a path and assign it to an engineer to view realtime progress.</p>
                   </td>
                 </tr>
               ) : (
                 shown.map(({ a, m }) => {
                   const candidate = userMap.get(a.userId);
-                  const candidateName = candidate?.name || "Unknown Candidate";
-                  const hasRisk = m.overall.riskFlags.length > 0;
+                  const candidateName = candidate?.name || "Unknown learner";
+                  const notes = progressNotes(m, now);
 
                   return (
                     <tr key={a.id} className="hover:bg-slate-50/60 transition-colors">
@@ -375,12 +371,12 @@ export default async function Dashboard({
                         )}
                       </td>
 
-                      {/* Avg PR Score */}
+                      {/* Average review rounds on merged PRs */}
                       <td className="px-4 py-3 text-xs">
-                        {m.github.avgPrScore != null ? (
+                        {m.github.avgReviewRoundsToMerge != null ? (
                           <span className="inline-flex items-center gap-1 font-semibold text-slate-800">
                             <GitPullRequest className="size-3 text-slate-400" />
-                            <span>{m.github.avgPrScore} / 100</span>
+                            <span>{m.github.avgReviewRoundsToMerge} {m.github.avgReviewRoundsToMerge === 1 ? "round" : "rounds"}</span>
                           </span>
                         ) : (
                           <span className="text-slate-400">-</span>
@@ -399,25 +395,14 @@ export default async function Dashboard({
                         )}
                       </td>
 
-                      {/* Status & Risk Pill */}
+                      {/* Status: neutral factual notes, no ranking */}
                       <td className="px-4 py-3">
-                        {!hasRisk ? (
-                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200/60">
-                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                            <span>On Track</span>
-                          </span>
+                        {notes.length === 0 ? (
+                          <span className="text-xs text-slate-500">No open items</span>
                         ) : (
-                          <span
-                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-red-50 text-red-700 border border-red-200/60"
-                            title={m.overall.riskFlags.join("\n")}
-                          >
-                            <AlertTriangle className="size-3 text-red-600" />
-                            <span>{m.overall.riskFlags[0]}</span>
-                            {m.overall.riskFlags.length > 1 && (
-                              <span className="text-[10px] opacity-75">
-                                +{m.overall.riskFlags.length - 1}
-                              </span>
-                            )}
+                          <span className="text-xs text-slate-700" title={notes.join("\n")}>
+                            {notes[0]}
+                            {notes.length > 1 && <span className="text-slate-500"> · {notes.length - 1} more</span>}
                           </span>
                         )}
                       </td>
@@ -428,7 +413,7 @@ export default async function Dashboard({
                           href={`/people/${a.id}`}
                           className="inline-flex items-center gap-1 text-xs font-bold text-slate-700 hover:text-black hover:bg-slate-100 px-2.5 py-1.5 rounded-lg border border-slate-200/80 transition-all"
                         >
-                          <span>Dossier</span>
+                          <span>Learner profile</span>
                           <ArrowRight className="size-3" />
                         </Link>
                       </td>

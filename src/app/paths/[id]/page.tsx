@@ -76,7 +76,7 @@ export default async function PathBuilder({
               {r.modules.map((m) => (
                 <details key={m.id} className="my-1 rounded border bg-white p-2 text-sm">
                   <summary className="cursor-pointer">
-                    {m.name} <span className="text-xs text-slate-500">({m.chunks.length} chunks)</span>
+                    {m.name} <span className="text-xs text-slate-500">({m.chunks.length} sections)</span>
                   </summary>
                   {manage && activeSection && (
                     <form action={addModuleItems} className="my-1">
@@ -170,7 +170,7 @@ export default async function PathBuilder({
                     ))}
                   </li>
                 ))}
-                {s.items.length === 0 && <li className="text-xs text-slate-500">Empty. Add chunks from the left.</li>}
+                {s.items.length === 0 && <li className="text-xs text-slate-500">Empty. Add sections from the left.</li>}
               </ol>
             </div>
           ))}

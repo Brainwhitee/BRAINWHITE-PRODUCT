@@ -93,12 +93,12 @@ export default async function RepoPage({ params }: { params: Promise<{ id: strin
         </section>
       )}
 
-      <h2 className="mb-2 font-medium">Modules and learning chunks</h2>
+      <h2 className="mb-2 font-medium">Modules and learning sections</h2>
       <div className="space-y-3">
         {repo.modules.map((m) => (
           <details key={m.id} className="rounded-lg border bg-white p-3" open={repo.modules.length <= 3}>
             <summary className="cursor-pointer font-medium">
-              {m.name} <span className="text-xs font-normal text-slate-500">{m.path} · {m._count.files} files · {m.chunks.length} chunks</span>
+              {m.name} <span className="text-xs font-normal text-slate-500">{m.path} · {m._count.files} files · {m.chunks.length} sections</span>
             </summary>
             {m.summary && <p className="mt-2 text-sm text-slate-600">{m.summary}</p>}
             <ul className="mt-2 divide-y text-sm">
