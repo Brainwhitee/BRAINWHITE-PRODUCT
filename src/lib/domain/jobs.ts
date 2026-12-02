@@ -146,6 +146,38 @@ export async function completeJob(db: DbClient, opts: { id: string; owner: strin
 }
 
 /**
+ * Replaces the payload of a job this execution still owns: a checkpoint of a long job (for example a cursor), so a retry
+ * or takeover resumes from it. Pass the transaction that writes the work the checkpoint describes: the UPDATE locks the
+ * job row until commit, so the work and the checkpoint commit together and a stale execution writes neither.
+ * False means the lease was lost. Same rules as enqueue: references only, never credentials, at most 64 KB.
+ */
+export async function saveJobPayload(db: DbClient, opts: { id: string; owner: string; attempts: number; payload: unknown; now?: Date }): Promise<boolean> {
+  const v = fenceSchema.parse(opts);
+  const serialized = JSON.stringify(opts.payload ?? {});
+  if (serialized === undefined || Buffer.byteLength(serialized) > MAX_PAYLOAD_BYTES) throw new Error("Job payload must be JSON and at most 64 KB.");
+  const now = opts.now ?? new Date();
+  const count = await db.$executeRaw`
+    UPDATE "Job" SET "payload" = ${serialized}, "updatedAt" = ${now}
+    WHERE "id" = ${v.id} AND "status" = 'RUNNING' AND "leaseOwner" = ${v.owner} AND "attempts" = ${v.attempts}`;
+  return count === 1;
+}
+
+/**
+ * A long job finished one slice of its work and continues later: back to QUEUED and due now, keeping its payload.
+ * maxAttempts grows by one so a continuation does not use up a retry (failures still do). Fenced like completeJob.
+ */
+export async function rescheduleJob(db: DbClient, opts: { id: string; owner: string; attempts: number; now?: Date }): Promise<Job | null> {
+  const v = fenceSchema.parse(opts);
+  const now = opts.now ?? new Date();
+  const rows = await db.$queryRaw<Job[]>`
+    UPDATE "Job" SET "status" = 'QUEUED', "nextAttemptAt" = ${now}, "maxAttempts" = "maxAttempts" + 1,
+      "leaseOwner" = NULL, "leaseExpiresAt" = NULL, "updatedAt" = ${now}
+    WHERE "id" = ${v.id} AND "status" = 'RUNNING' AND "leaseOwner" = ${v.owner} AND "attempts" = ${v.attempts}
+    RETURNING *`;
+  return rows[0] ?? null;
+}
+
+/**
  * Records a failed attempt. With attempts left (and retryable) the job returns to QUEUED with exponential
  * backoff; otherwise it becomes FAILED. `userMessage` is shown to users, so it must not contain secrets
  * or internals: log those server-side instead.

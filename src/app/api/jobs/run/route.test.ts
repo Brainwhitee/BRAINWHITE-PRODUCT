@@ -62,7 +62,7 @@ describe("/api/jobs/run auth", () => {
     const job = await enqueue();
     const status = async () => (await testDb.job.findUniqueOrThrow({ where: { id: job.id } })).status;
     const empty = await call("POST", bearer(SECRET));
-    expect([empty.status, await empty.json(), await status()]).toEqual([200, { ok: true, claimed: 0, succeeded: 0, failed: 0, leaseLost: 0, stopped: "idle" }, "QUEUED"]);
+    expect([empty.status, await empty.json(), await status()]).toEqual([200, { ok: true, claimed: 0, succeeded: 0, continued: 0, failed: 0, leaseLost: 0, stopped: "idle" }, "QUEUED"]);
     registerJobHandler(TYPE, async () => {});
     const res = await call("GET", bearer(SECRET));
     expect(res.status).toBe(200);
