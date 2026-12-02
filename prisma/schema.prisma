@@ -556,8 +556,12 @@ model Report {
   narrative    String   @default("")
   sentAt       DateTime?
   createdAt    DateTime @default(now())
+  // Set only by the scheduler: WEEKLY = ISO start of the period, FINAL = "final". NULL for manual reports.
+  // The unique index makes scheduled reports idempotent; NULLs are distinct, so manual and legacy rows never collide.
+  periodKey    String?
 
   @@index([assignmentId])
+  @@unique([assignmentId, type, periodKey])
 }
 
 // Durable background work. Tenant-scoped; claimed atomically with a lease (see src/lib/domain/jobs.ts).
