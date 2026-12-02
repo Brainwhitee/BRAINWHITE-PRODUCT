@@ -18,6 +18,19 @@ vi.mock("next/navigation", () => ({
   },
 }));
 vi.mock("next/cache", () => ({ revalidatePath: () => undefined }));
+// Email provider boundary: capture the outgoing message so the test reads the emailed link the way
+// the recipient would. EmailLog is not a source of raw tokens (it may store a redacted body).
+const outbox = vi.hoisted(() => [] as { to: string; html: string }[]);
+vi.mock("resend", () => ({
+  Resend: class {
+    emails = {
+      send: async (msg: { to: string; html: string }) => {
+        outbox.push({ to: msg.to, html: msg.html });
+        return { data: { id: `test-${outbox.length}` }, error: null };
+      },
+    };
+  },
+}));
 
 import { acceptInvite, inviteMember, regenerateInviteLink } from "./actions";
 
@@ -59,10 +72,12 @@ async function accept(token: string, email: string) {
 
 beforeEach(() => {
   cookieJar.clear();
+  outbox.length = 0;
   process.env.APP_URL = "https://app.example.test";
 });
 
 afterEach(async () => {
+  delete process.env.RESEND_API_KEY;
   await testDb.session.deleteMany({ where: { user: { orgId: { in: orgIds } } } });
   await testDb.organisation.deleteMany({ where: { id: { in: orgIds.splice(0) } } });
 });
@@ -99,9 +114,11 @@ describe("invite Copy Link", () => {
   it("copying rotates the token: the emailed link stops working, the new one works, no raw token is stored", async () => {
     const a = await makeOrg("a");
     const email = `rot-${run}@example.test`;
+    process.env.RESEND_API_KEY = "re_test_boundary";
     const inv = await invite(await a.mk("OWNER"), email);
-    const emailed = await testDb.emailLog.findFirstOrThrow({ where: { orgId: a.org.id, to: email } });
-    const oldToken = tokenFrom(/https?:\/\/\S+\/invite\/\S+/.exec(emailed.body)![0]);
+    const emailed = outbox.filter((m) => m.to === email);
+    expect(emailed).toHaveLength(1);
+    const oldToken = tokenFrom(/https:\/\/app\.example\.test\/invite\/[^\s"'<>]+/.exec(emailed[0].html)![0]);
     expect(sha256(oldToken)).toBe(inv.tokenHash);
 
     const res = await regenerateInviteLink(inv.id);
