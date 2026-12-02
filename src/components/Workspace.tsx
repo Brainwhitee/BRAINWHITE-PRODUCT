@@ -1,8 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, useTransition, type FormEvent } from "react";
+import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, useTransition, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { Panel, PanelGroup, PanelResizeHandle } from "react-resizable-panels";
+import { ThumbsDown, ThumbsUp } from "lucide-react";
 import { askMentor } from "@/app/learn/actions";
+import { WORKSPACE_PANES, initialPane, paneForKey, scrollToLine, type WorkspacePane } from "./workspace-tabs";
 
 // commit = short sha of the analysed commit the cited lines come from (absent for handouts and older messages)
 type Citation = { n: number; kind: string; repoId?: string; path: string; start: number; end: number; title: string; commit?: string };
@@ -40,20 +42,24 @@ export function Workspace(p: WorkspaceProps) {
     p.chunk ? { repoId: p.chunk.repoId, path: p.chunk.path, content: p.chunk.content, start: p.chunk.start, end: p.chunk.end } : null,
   );
   const [tab, setTab] = useState<"explain" | "handouts" | "notes">("explain");
+  const [pane, setPane] = useState<WorkspacePane>(initialPane(!!p.chunk));
+  const wide = useIsWide();
+  const uid = useId();
   const [selection, setSelection] = useState<{ text: string; start: number; end: number } | null>(null);
   const codeRef = useRef<HTMLDivElement>(null);
 
-  // jump to a line/range in the code pane
+  // jump to a line/range in the code pane (on mobile this also switches to the Code tab)
   const reveal = useCallback((start: number, end: number) => {
     setCode((c) => (c ? { ...c, start, end } : c));
-    requestAnimationFrame(() => codeRef.current?.querySelector(`[data-line="${start}"]`)?.scrollIntoView({ block: "center", behavior: "smooth" }));
+    setPane("code");
+    requestAnimationFrame(() => scrollToLine(codeRef.current, start, true));
   }, []);
 
   useEffect(() => {
-    if (code) codeRef.current?.querySelector(`[data-line="${code.start}"]`)?.scrollIntoView({ block: "center" });
-    // only on first mount
+    if (code) scrollToLine(codeRef.current, code.start);
+    // on first mount and when the layout switches (the code pane is re-mounted)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [wide]);
 
   // active-time tracking: heartbeat only while visible and recently active (idle > 2 min excluded)
   useEffect(() => {
@@ -82,7 +88,8 @@ export function Workspace(p: WorkspaceProps) {
     if (!r.ok) return;
     const f = await r.json();
     setCode({ repoId: c.repoId, path: c.path, content: f.content, start: c.start, end: c.end });
-    requestAnimationFrame(() => codeRef.current?.querySelector(`[data-line="${c.start}"]`)?.scrollIntoView({ block: "center" }));
+    setPane("code");
+    requestAnimationFrame(() => scrollToLine(codeRef.current, c.start));
   }
 
   function onMouseUp() {
@@ -150,11 +157,7 @@ export function Workspace(p: WorkspaceProps) {
 
   const lines = code?.content.split("\n") ?? [];
 
-  return (
-    <div className="h-[calc(100vh-110px)] rounded-lg border bg-white">
-      <PanelGroup direction="horizontal" autoSaveId="brainwhite-workspace-v1">
-        {/* LEFT: code */}
-        <Panel defaultSize={38} minSize={15} collapsible>
+  const codePane = (
           <div className="flex h-full flex-col">
             <div className="flex items-center justify-between border-b px-3 py-1.5 text-xs text-slate-600">
               <span className="truncate font-mono">{code ? `${code.path}:${code.start}-${code.end}` : "No code for this item"}</span>
@@ -163,11 +166,11 @@ export function Workspace(p: WorkspaceProps) {
               <div className="flex flex-wrap gap-2 border-b bg-indigo-50 px-3 py-1.5 text-xs">
                 <span className="text-slate-600">Lines {selection.start}-{selection.end}:</span>
                 {["Explain this", "Why is this here?", "What calls this?"].map((q) => (
-                  <button key={q} className="text-indigo-700 underline" onClick={() => ask(q, selection)}>{q}</button>
+                  <button key={q} className="text-indigo-700 underline" onClick={() => { setPane("ask"); ask(q, selection); }}>{q}</button>
                 ))}
               </div>
             )}
-            <div ref={codeRef} onMouseUp={onMouseUp} className="flex-1 overflow-auto bg-slate-50 py-2 font-mono text-xs leading-5">
+            <div ref={codeRef} onMouseUp={onMouseUp} className="relative flex-1 overflow-auto bg-slate-50 py-2 font-mono text-xs leading-5 max-md:max-h-[70vh]">
               {lines.map((l, i) => {
                 const n = i + 1;
                 const hi = code && n >= code.start && n <= code.end;
@@ -178,14 +181,12 @@ export function Workspace(p: WorkspaceProps) {
                   </div>
                 );
               })}
-              {!code && <p className="p-4 text-slate-500">This item has no code. See the middle pane.</p>}
+              {!code && <p className="p-4 text-slate-500">This item has no code. See the lesson.</p>}
             </div>
           </div>
-        </Panel>
-        <PanelResizeHandle className={handle} />
+  );
 
-        {/* MIDDLE */}
-        <Panel defaultSize={34} minSize={20} collapsible>
+  const lessonPane = (
           <div className="flex h-full flex-col">
             <div className="flex gap-1 border-b px-2 pt-1 text-sm">
               {(["explain", "handouts", "notes"] as const).map((t) => (
@@ -200,11 +201,9 @@ export function Workspace(p: WorkspaceProps) {
               {tab === "notes" && <Notes p={p} />}
             </div>
           </div>
-        </Panel>
-        <PanelResizeHandle className={handle} />
+  );
 
-        {/* RIGHT: chat */}
-        <Panel defaultSize={28} minSize={18} collapsible>
+  const chatPane = (
           <div className="flex h-full flex-col">
             <div className="border-b px-3 py-1.5 text-sm font-medium">AI assistant <span className="text-xs font-normal text-slate-500">· answers from your codebase</span></div>
             <div className="flex-1 space-y-3 overflow-auto p-3 text-sm">
@@ -237,10 +236,11 @@ export function Workspace(p: WorkspaceProps) {
                   {m.role === "assistant" && !m.id.startsWith("tmp") && !m.retry && (
                     <div className="mt-1 flex gap-2 text-xs text-slate-400">
                       {[1, -1].map((v) => (
-                        <button key={v} className={m.feedback === v ? "text-indigo-700" : ""} onClick={() => {
+                        <button key={v} type="button" aria-label={v === 1 ? "Mark answer helpful" : "Mark answer not helpful"} aria-pressed={m.feedback === v}
+                          className={`rounded p-1 hover:text-slate-700 ${m.feedback === v ? "text-indigo-700" : ""}`} onClick={() => {
                           fetch("/api/chat", { method: "POST", body: JSON.stringify({ action: "feedback", id: m.id, value: v }) });
                           setMsgs((all) => all.map((x) => (x.id === m.id ? { ...x, feedback: v } : x)));
-                        }}>{v === 1 ? "👍" : "👎"}</button>
+                        }}>{v === 1 ? <ThumbsUp className="h-3.5 w-3.5" aria-hidden /> : <ThumbsDown className="h-3.5 w-3.5" aria-hidden />}</button>
                       ))}
                       {!p.preview && (
                         <button className="ml-auto text-slate-500 underline hover:text-slate-900" onClick={() => setMentorDraft(questionBefore(m.id))}>Ask my mentor</button>
@@ -252,8 +252,9 @@ export function Workspace(p: WorkspaceProps) {
               {busy && <div className="text-xs text-slate-500">Thinking…</div>}
               <div ref={endRef} />
             </div>
-            <form className="flex gap-2 border-t p-2" onSubmit={(e) => { e.preventDefault(); ask(input); }}>
-              <input value={input} onChange={(e) => setInput(e.target.value)} placeholder="Ask about this code…" className="flex-1 rounded border px-2 py-1.5 text-sm" />
+            <form className="flex gap-2 border-t bg-white p-2 max-md:sticky max-md:bottom-0" onSubmit={(e) => { e.preventDefault(); ask(input); }}>
+              <label htmlFor={`${uid}-chat`} className="sr-only">Ask the assistant about this code</label>
+              <input id={`${uid}-chat`} value={input} onChange={(e) => setInput(e.target.value)} placeholder="Ask about this code…" className="min-w-0 flex-1 rounded border px-2 py-1.5 text-sm" />
               <button disabled={busy} className="rounded bg-indigo-600 px-3 text-sm text-white disabled:opacity-50">Ask</button>
             </form>
             {!p.preview && (mentorDraft === null ? (
@@ -266,8 +267,73 @@ export function Workspace(p: WorkspaceProps) {
               <AskMentorForm key={mentorDraft} assignmentId={p.assignmentId} itemId={p.itemId} initial={mentorDraft} onClose={() => setMentorDraft(null)} />
             ))}
           </div>
-        </Panel>
+  );
+
+  // Below md: one column, one pane at a time. Inactive panes stay mounted (hidden) so chat, notes and
+  // code scroll position survive tab switches.
+  if (!wide) {
+    const panes: Record<WorkspacePane, ReactNode> = { code: codePane, lesson: lessonPane, ask: chatPane };
+    return (
+      <div className="rounded-lg border bg-white">
+        <PaneTabs idBase={uid} active={pane} onChange={setPane} />
+        {WORKSPACE_PANES.map((t) => (
+          <div key={t.id} role="tabpanel" id={`${uid}-${t.id}-panel`} aria-labelledby={`${uid}-${t.id}-tab`} hidden={pane !== t.id}
+            tabIndex={0} className="focus-visible:outline-2 focus-visible:outline-slate-900">
+            {panes[t.id]}
+          </div>
+        ))}
+      </div>
+    );
+  }
+
+  return (
+    <div className="h-[calc(100vh-110px)] rounded-lg border bg-white">
+      <PanelGroup direction="horizontal" autoSaveId="brainwhite-workspace-v1">
+        {/* LEFT: code */}
+        <Panel defaultSize={38} minSize={15} collapsible>{codePane}</Panel>
+        <PanelResizeHandle className={handle} />
+        {/* MIDDLE */}
+        <Panel defaultSize={34} minSize={20} collapsible>{lessonPane}</Panel>
+        <PanelResizeHandle className={handle} />
+        {/* RIGHT: chat */}
+        <Panel defaultSize={28} minSize={18} collapsible>{chatPane}</Panel>
       </PanelGroup>
+    </div>
+  );
+}
+
+const MD_QUERY = "(min-width: 768px)"; // Tailwind md
+function subscribeWide(onChange: () => void) {
+  const m = window.matchMedia(MD_QUERY);
+  m.addEventListener("change", onChange);
+  return () => m.removeEventListener("change", onChange);
+}
+// false during SSR and hydration (mobile-first markup), then the real viewport value
+function useIsWide() {
+  return useSyncExternalStore(subscribeWide, () => window.matchMedia(MD_QUERY).matches, () => false);
+}
+
+function PaneTabs({ idBase, active, onChange }: { idBase: string; active: WorkspacePane; onChange: (p: WorkspacePane) => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
+    const next = paneForKey(active, e.key);
+    if (!next) return;
+    e.preventDefault();
+    onChange(next);
+    ref.current?.querySelector<HTMLButtonElement>(`[data-pane="${next}"]`)?.focus();
+  }
+  return (
+    <div ref={ref} role="tablist" aria-label="Lesson workspace" onKeyDown={onKeyDown} className="grid grid-cols-3 border-b text-sm">
+      {WORKSPACE_PANES.map((t) => {
+        const selected = t.id === active;
+        return (
+          <button key={t.id} type="button" role="tab" data-pane={t.id} id={`${idBase}-${t.id}-tab`} aria-controls={`${idBase}-${t.id}-panel`}
+            aria-selected={selected} tabIndex={selected ? 0 : -1} onClick={() => onChange(t.id)}
+            className={`-mb-px border-b-2 px-3 py-2.5 focus-visible:outline-2 focus-visible:outline-slate-900 ${selected ? "border-slate-900 font-medium text-slate-950" : "border-transparent text-slate-500"}`}>
+            {t.label}
+          </button>
+        );
+      })}
     </div>
   );
 }
