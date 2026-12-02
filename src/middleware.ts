@@ -32,7 +32,8 @@ const PUBLIC_PREFIXES = [
 function isPublicPath(pathname: string): boolean {
   const normalized = pathname.length > 1 && pathname.endsWith("/") ? pathname.slice(0, -1) : pathname;
   if (PUBLIC_EXACT_PATHS.has(normalized)) return true;
-  return PUBLIC_PREFIXES.some((p) => normalized.startsWith(p));
+  // Segment boundary: "/api/chat" covers "/api/chat" and "/api/chat/..." but never "/api/chatty".
+  return PUBLIC_PREFIXES.some((p) => normalized === p || normalized.startsWith(p + "/"));
 }
 
 // Paths that should NOT show marketing header / support chat

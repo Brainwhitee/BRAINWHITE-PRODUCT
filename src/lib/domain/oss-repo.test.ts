@@ -3,7 +3,7 @@ import { randomBytes } from "crypto";
 import { runInTransaction, testDb, type TestTransactionClient } from "tests/setup";
 import { encrypt } from "@/lib/crypto";
 import { getOrCreateSystemOrg, SYSTEM_ORG_SLUG } from "@/lib/domain/oss";
-import { OSS_SYNC_JOB_TYPE, requestPublicRepoTx } from "@/lib/domain/oss-repo";
+import { OSS_SYNC_JOB_TYPE, OSS_USER_HOURLY_REQUESTS, requestPublicRepoTx } from "@/lib/domain/oss-repo";
 
 type Client = TestTransactionClient | typeof testDb;
 const tag = () => randomBytes(5).toString("hex");
@@ -184,6 +184,46 @@ describe("requestPublicRepoTx", () => {
       expect(await tx.organisation.findUniqueOrThrow({ where: { id: org.id } })).toMatchObject({ kind: "TEAM" });
     });
   });
+
+  it("allows 30 requests per user per hour, then refuses before calling GitHub or writing an audit row", async () => {
+    await runInTransaction(async (tx) => {
+      const name = `acme/limit-${tag()}`;
+      const gh = fakeGithub({ [name]: ghRepo(name) });
+      const { user } = await mkUser(tx);
+      const other = await mkUser(tx);
+      const key = `oss:repo-request:user:${user.id}`;
+      expect(await requestPublicRepoTx(tx, user, name, gh)).toMatchObject({ ok: true });
+      expect(await tx.loginAttempt.findUniqueOrThrow({ where: { key } })).toMatchObject({ failures: 1 });
+      // Invalid input counts too: the limit applies to every call, not only to successful ones.
+      for (let i = 0; i < OSS_USER_HOURLY_REQUESTS - 1; i++) {
+        expect(await requestPublicRepoTx(tx, user, "not a repo", gh)).toMatchObject({ ok: false, code: "invalid" });
+      }
+      const system = await getOrCreateSystemOrg(tx);
+      const auditBefore = await tx.auditLog.count({ where: { orgId: system.id, actorId: user.id } });
+      const callsBefore = gh.calls.length;
+      const limited = await requestPublicRepoTx(tx, user, name, gh);
+      expect(limited).toMatchObject({ ok: false, code: "rate_limited" });
+      expect(gh.calls).toHaveLength(callsBefore);
+      expect(await tx.auditLog.count({ where: { orgId: system.id, actorId: user.id } })).toBe(auditBefore);
+      expect(await tx.loginAttempt.findUniqueOrThrow({ where: { key } })).toMatchObject({ failures: OSS_USER_HOURLY_REQUESTS + 1 });
+      // Another user is unaffected.
+      expect(await requestPublicRepoTx(tx, other.user, name, gh)).toMatchObject({ ok: true });
+    });
+  });
+
+  it("reports a GitHub rate limit on the user's token without suggesting a server token", async () => {
+    await runInTransaction(async (tx) => {
+      const { user } = await mkUser(tx);
+      const fetchImpl = (async () =>
+        new Response(JSON.stringify({ message: "API rate limit exceeded" }), {
+          status: 403,
+          headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": String(Math.floor(Date.now() / 1000) + 3600) },
+        })) as typeof fetch;
+      const res = await requestPublicRepoTx(tx, user, `acme/rl-${tag()}`, { fetchImpl });
+      expect(res).toMatchObject({ ok: false, code: "github_unavailable", error: "Your GitHub account has reached its API rate limit. Try again later." });
+      expect(JSON.stringify(res)).not.toContain("GITHUB_TOKEN");
+    });
+  });
 });
 
 describe("requestPublicRepoTx concurrency", () => {
@@ -206,7 +246,9 @@ describe("requestPublicRepoTx concurrency", () => {
     } finally {
       const system = await testDb.organisation.findUnique({ where: { slug: SYSTEM_ORG_SLUG } });
       const userIds = users.map((u) => u.user.id);
-      await testDb.loginAttempt.deleteMany({ where: { key: { in: userIds.map((id) => `oss:new-repo:user:${id}`) } } });
+      await testDb.loginAttempt.deleteMany({
+        where: { key: { in: userIds.flatMap((id) => [`oss:new-repo:user:${id}`, `oss:repo-request:user:${id}`]) } },
+      });
       await testDb.organisation.deleteMany({ where: { id: { in: users.map((u) => u.org.id) } } });
       if (system) {
         await testDb.job.deleteMany({ where: { orgId: system.id, idempotencyKey: `oss.index:${name}` } });

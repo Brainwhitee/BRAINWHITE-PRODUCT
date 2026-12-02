@@ -1,10 +1,37 @@
 // Grounded chat about one shared public repo (OSS mode). Context comes only from retrievePublic, so answers can cite
 // nothing but that repo's indexed code. Same answer shape as the learner chat (chat-prompt.ts).
 import { callAi, isAiConfigured, type ChatMessage } from "@/lib/ai";
+import type { DbClient } from "@/lib/db";
+import { incrementCounter } from "@/lib/rate-limit";
 import { enforceShape, socraticQuestion } from "@/lib/domain/chat-prompt";
 import { retrievePublic, type PublicSnippet } from "@/lib/domain/retrieve-public";
 
 export const OSS_CHAT_DAILY_LIMIT = 50;
+/** Most history turns sent to the model, and the most characters they may add up to (newest turns are kept). */
+export const OSS_CHAT_MAX_HISTORY = 6;
+export const OSS_CHAT_MAX_HISTORY_CHARS = 6000;
+
+// Global AI budget: one counter row per UTC day, incremented atomically, so parallel requests on any instance can
+// never answer more than `max` questions a day in total. Returns whether this request fits and the seconds until
+// the next UTC midnight (for Retry-After).
+export async function takeGlobalChatSlot(client: DbClient, max: number, now = new Date()): Promise<{ ok: boolean; retryAfterSeconds: number }> {
+  const day = now.toISOString().slice(0, 10);
+  const count = await incrementCounter(client, `oss:chat:global:${day}`);
+  const nextMidnight = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1);
+  return { ok: count <= max, retryAfterSeconds: Math.max(1, Math.ceil((nextMidnight - now.getTime()) / 1000)) };
+}
+
+// Newest turns first until the item or character budget runs out, returned in their original order.
+export function boundHistory(history: HistoryTurn[]): HistoryTurn[] {
+  const kept: HistoryTurn[] = [];
+  let chars = 0;
+  for (const turn of history.slice(-OSS_CHAT_MAX_HISTORY).reverse()) {
+    if (chars + turn.content.length > OSS_CHAT_MAX_HISTORY_CHARS) break;
+    chars += turn.content.length;
+    kept.unshift(turn);
+  }
+  return kept;
+}
 
 const SYSTEM = `You are helping a contributor understand an open source repository before they make their first contribution.
 Answer ONLY from the numbered context snippets. If they do not contain the answer, say you are not sure and suggest where to look.
@@ -53,7 +80,7 @@ export async function answerPublicQuestion(
     const context = snippets.map((s) => `[${s.n}] ${loc(s)} (${s.title})\n${s.text}`).join("\n\n");
     const messages: ChatMessage[] = [
       { role: "system", content: SYSTEM },
-      ...history.slice(-6),
+      ...boundHistory(history),
       { role: "user", content: `Context:\n${context}\n\nQuestion: ${question}` },
     ];
     try {

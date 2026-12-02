@@ -188,6 +188,37 @@ describe("refreshContributionStatuses", () => {
       expect(fetchMock.mock.calls.some(([u]) => String(u).includes(repo.location))).toBe(false);
     });
   });
+
+  it("skips contributions on team repos (even ones marked PUBLIC_SHARED) and does nothing with the flag off", async () => {
+    await runInTransaction(async (tx) => {
+      const user = await mkUser(tx);
+      const team = await mkRepo(tx, "TEAM");
+      const lying = await mkRepo(tx, "TEAM", "Acme/Lying");
+      await tx.repository.update({ where: { id: lying.id }, data: { visibility: "PUBLIC_SHARED" } });
+      const shared = await mkRepo(tx);
+      const old = new Date(Date.now() - 3600_000);
+      const mk = (repoId: string) => tx.contribution.create({ data: { userId: user.id, repoId, issueNumber: 1, issueTitle: "t", status: "PR_OPENED", prNumber: 1, prUrl: "x", updatedAt: old } });
+      const [onTeam, onLying, onShared] = [await mk(team.id), await mk(lying.id), await mk(shared.id)];
+      const merged = { state: "closed", merged_at: "2026-12-01T00:00:00Z", user: { login: "ada" } };
+      routes = [on(`/repos/${team.location}/pulls/1`, 200, merged), on(`/repos/${lying.location}/pulls/1`, 200, merged), on(`/repos/${shared.location}/pulls/1`, 200, merged)];
+
+      vi.stubEnv("OSS_MODE_ENABLED", "false");
+      expect(await refreshContributionStatuses(tx, { staleBefore: new Date(), batchSize: 100 })).toEqual({ checked: 0, changed: 0, failed: 0, hasMore: false });
+      expect(fetchMock).not.toHaveBeenCalled();
+
+      vi.stubEnv("OSS_MODE_ENABLED", "true");
+      await refreshContributionStatuses(tx, { staleBefore: new Date(Date.now() - 60_000), batchSize: 100 });
+      const urls = fetchMock.mock.calls.map(([u]) => String(u));
+      expect(urls.some((u) => u.includes(team.location) || u.includes(lying.location))).toBe(false);
+      expect(urls.some((u) => u.includes(shared.location))).toBe(true);
+      const read = async (id: string) => tx.contribution.findUniqueOrThrow({ where: { id } });
+      expect(await read(onTeam.id)).toMatchObject({ status: "PR_OPENED", updatedAt: old });
+      expect(await read(onLying.id)).toMatchObject({ status: "PR_OPENED", updatedAt: old });
+      expect((await read(onShared.id)).status).toBe("MERGED");
+      // Every GitHub call carries an abort signal (10 s timeout).
+      expect(fetchMock.mock.calls.every(([, init]) => init?.signal instanceof AbortSignal)).toBe(true);
+    });
+  });
 });
 
 describe("handoff links", () => {

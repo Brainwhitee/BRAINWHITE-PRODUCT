@@ -8,7 +8,8 @@ import { z } from "zod";
 import type { DbClient } from "@/lib/db";
 import { decrypt } from "@/lib/crypto";
 import { fetchWithRetry } from "@/lib/github-fetch";
-import { canReadPublicRepo } from "@/lib/domain/oss";
+import { SYSTEM_ORG_SLUG, canReadPublicRepo } from "@/lib/domain/oss";
+import { isOssModeEnabled } from "@/lib/config";
 
 export type ContributionUser = { id: string; status: string; githubUsername: string | null; githubTokenEnc: string | null };
 export type StarterIssue = { number: number; title: string; url: string; labels: string[]; updatedAt: string };
@@ -24,6 +25,7 @@ export class ContributionError extends Error {
 
 export const STARTER_LABELS = ["good first issue", "help wanted"] as const;
 export const MAX_STARTER_ISSUES = 30;
+export const GITHUB_TIMEOUT_MS = 10_000;
 
 // ---------- Repo names and handoff links ----------
 
@@ -70,7 +72,8 @@ function gh(token: string, path: string): Promise<Response> {
       headers: { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json", "User-Agent": "brainwhite", "X-GitHub-Api-Version": "2022-11-28" },
       cache: "no-store",
     },
-    { maxWaitMs: 5_000 },
+    // A fresh 10 s timeout per attempt, so one hung GitHub connection cannot hold a request or cron run open.
+    { maxWaitMs: 5_000, fetchImpl: (input, init) => fetch(input, { ...init, signal: AbortSignal.timeout(GITHUB_TIMEOUT_MS) }) },
   );
 }
 
@@ -211,9 +214,16 @@ export async function refreshContributionStatuses(
   client: DbClient,
   opts: { staleBefore?: Date; batchSize?: number } = {},
 ): Promise<RefreshResult> {
+  // Off with the flag, like every other OSS path; only shared public repos are ever polled.
+  if (!isOssModeEnabled()) return { checked: 0, changed: 0, failed: 0, hasMore: false };
+  const system = await client.organisation.findUnique({ where: { slug: SYSTEM_ORG_SLUG }, select: { id: true, kind: true } });
+  if (!system || system.kind !== "SYSTEM") return { checked: 0, changed: 0, failed: 0, hasMore: false };
   const take = Math.min(Math.max(Math.trunc(opts.batchSize ?? 50), 1), 100);
   const rows = await client.contribution.findMany({
-    where: { status: "PR_OPENED", prNumber: { not: null }, updatedAt: { lt: opts.staleBefore ?? new Date() } },
+    where: {
+      status: "PR_OPENED", prNumber: { not: null }, updatedAt: { lt: opts.staleBefore ?? new Date() },
+      repo: { visibility: "PUBLIC_SHARED", orgId: system.id },
+    },
     orderBy: [{ updatedAt: "asc" }, { id: "asc" }],
     take,
     include: { user: { select: { id: true, status: true, githubUsername: true, githubTokenEnc: true } }, repo: { select: { location: true } } },

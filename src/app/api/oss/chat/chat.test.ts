@@ -4,8 +4,9 @@ import { NextRequest } from "next/server";
 import { testDb } from "tests/setup";
 import { newToken, sha256 } from "@/lib/crypto";
 import { getOrCreateSystemOrg } from "@/lib/domain/oss";
+import { ossChatDailyMax } from "@/lib/config";
 import { retrievePublic } from "@/lib/domain/retrieve-public";
-import { OSS_CHAT_DAILY_LIMIT } from "@/lib/domain/oss-chat";
+import { OSS_CHAT_DAILY_LIMIT, OSS_CHAT_MAX_HISTORY, OSS_CHAT_MAX_HISTORY_CHARS, boundHistory, takeGlobalChatSlot } from "@/lib/domain/oss-chat";
 
 let sessionToken: string | undefined;
 vi.mock("next/headers", () => ({
@@ -20,6 +21,7 @@ const AI_KEYS = ["NVIDIA_API_KEY", "NV_API_KEY", "GEMINI_API_KEY", "GROQ_API_KEY
 const orgs: string[] = [];
 const projects: string[] = [];
 const users: string[] = [];
+const globalKey = () => `oss:chat:global:${new Date().toISOString().slice(0, 10)}`;
 
 async function signIn() {
   const org = await testDb.organisation.create({ data: { name: "p", slug: `_personal-${tag()}`, kind: "PERSONAL" } });
@@ -61,15 +63,16 @@ async function mkRepo(shared: boolean, word: string) {
 const chat = (body: unknown) =>
   POST(new NextRequest("http://localhost/api/oss/chat", { method: "POST", body: typeof body === "string" ? body : JSON.stringify(body) }));
 
-beforeEach(() => {
+beforeEach(async () => {
   sessionToken = undefined;
+  await testDb.loginAttempt.deleteMany({ where: { key: globalKey() } });
   vi.stubEnv("OSS_MODE_ENABLED", "true");
   for (const k of AI_KEYS) vi.stubEnv(k, "");
 });
 afterEach(async () => {
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
-  await testDb.loginAttempt.deleteMany({ where: { key: { in: users.map((u) => `oss:chat:${u}`) } } });
+  await testDb.loginAttempt.deleteMany({ where: { key: { in: [...users.map((u) => `oss:chat:${u}`), globalKey()] } } });
   await testDb.project.deleteMany({ where: { id: { in: projects.splice(0) } } });
   await testDb.organisation.deleteMany({ where: { id: { in: orgs.splice(0) } } });
   users.length = 0;
@@ -148,5 +151,82 @@ describe("POST /api/oss/chat", () => {
     expect(Number(res.headers.get("Retry-After"))).toBeGreaterThan(0);
     const row = await testDb.loginAttempt.findUniqueOrThrow({ where: { key: `oss:chat:${me.id}` } });
     expect(row.failures).toBe(OSS_CHAT_DAILY_LIMIT + 1);
+  });
+
+  it("stops at OSS_CHAT_DAILY_MAX questions a day across all users, even under parallel requests", async () => {
+    vi.stubEnv("OSS_CHAT_DAILY_MAX", "3");
+    const me = await signIn();
+    const shared = await mkRepo(true, letters());
+    // Existing per-user row: the (non-atomic) per-user limiter then only updates, so this test exercises the global counter.
+    await testDb.loginAttempt.create({ data: { key: `oss:chat:${me.id}`, failures: 0, windowStartedAt: new Date() } });
+    const responses = await Promise.all(Array.from({ length: 8 }, () => chat({ repoId: shared.id, question: "anything" })));
+    const statuses = responses.map((r) => r.status).sort();
+    expect(statuses).toEqual([200, 200, 200, 429, 429, 429, 429, 429]);
+    const limited = responses.find((r) => r.status === 429);
+    expect(Number(limited?.headers.get("Retry-After"))).toBeGreaterThan(0);
+    expect(await limited?.json()).toEqual({ error: "Questions are paused for today because of high demand. Try again tomorrow." });
+    // A second user is refused too: the budget is global, not per user.
+    await signIn();
+    expect((await chat({ repoId: shared.id, question: "anything" })).status).toBe(429);
+    const row = await testDb.loginAttempt.findUniqueOrThrow({ where: { key: globalKey() } });
+    expect(row.failures).toBe(9);
+  });
+
+  it("rejects more than 6 history items and sends at most 6000 history characters to the model", async () => {
+    await signIn();
+    const word = letters();
+    const shared = await mkRepo(true, word);
+    const turn = (i: number) => ({ role: i % 2 ? "assistant" : "user", content: `turn${i}-${"x".repeat(2900)}` });
+    expect((await chat({ repoId: shared.id, question: word, history: Array.from({ length: 7 }, (_, i) => turn(i)) })).status).toBe(400);
+    vi.stubEnv("GROQ_API_KEY", "test-key");
+    const sent: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) => {
+      sent.push(String(init?.body ?? ""));
+      return new Response(JSON.stringify({ choices: [{ message: { content: "What it is: x [1]." } }] }), { status: 200 });
+    }));
+    const res = await chat({ repoId: shared.id, question: word, history: Array.from({ length: 6 }, (_, i) => turn(i)) });
+    expect(res.status).toBe(200);
+    const body = sent.join("\n");
+    expect(body).toContain("turn5-");
+    expect(body).toContain("turn4-");
+    for (const old of ["turn0-", "turn1-", "turn2-", "turn3-"]) expect(body).not.toContain(old);
+  });
+});
+
+describe("takeGlobalChatSlot", () => {
+  it("reads OSS_CHAT_DAILY_MAX with a default of 2000 and rejects invalid values", () => {
+    vi.stubEnv("OSS_CHAT_DAILY_MAX", "");
+    expect(ossChatDailyMax()).toBe(2000);
+    vi.stubEnv("OSS_CHAT_DAILY_MAX", "25");
+    expect(ossChatDailyMax()).toBe(25);
+    for (const bad of ["0", "-1", "1.5", "lots"]) {
+      vi.stubEnv("OSS_CHAT_DAILY_MAX", bad);
+      expect(() => ossChatDailyMax()).toThrow(/OSS_CHAT_DAILY_MAX/);
+    }
+  });
+  it("hands out exactly max slots per UTC day under 20 parallel calls", async () => {
+    const day = new Date(Date.UTC(2001, 0, 1, 12) + Number.parseInt(randomBytes(2).toString("hex"), 16) * 86_400_000);
+    const key = `oss:chat:global:${day.toISOString().slice(0, 10)}`;
+    await testDb.loginAttempt.deleteMany({ where: { key } });
+    try {
+      const results = await Promise.all(Array.from({ length: 20 }, () => takeGlobalChatSlot(testDb, 7, day)));
+      expect(results.filter((r) => r.ok)).toHaveLength(7);
+      expect(results[0].retryAfterSeconds).toBe(12 * 3600);
+      expect((await testDb.loginAttempt.findUniqueOrThrow({ where: { key } })).failures).toBe(20);
+    } finally {
+      await testDb.loginAttempt.deleteMany({ where: { key } });
+    }
+  });
+});
+
+describe("boundHistory", () => {
+  it("keeps the newest turns within the item and character budget, in order", () => {
+    const t = (c: string) => ({ role: "user" as const, content: c });
+    expect(boundHistory([t("a"), t("b"), t("c")])).toEqual([t("a"), t("b"), t("c")]);
+    const many = Array.from({ length: 9 }, (_, i) => t(String(i)));
+    expect(boundHistory(many)).toEqual(many.slice(-OSS_CHAT_MAX_HISTORY));
+    const big = [t("x".repeat(OSS_CHAT_MAX_HISTORY_CHARS)), t("y".repeat(10))];
+    expect(boundHistory(big)).toEqual([t("y".repeat(10))]);
+    expect(boundHistory([t("z".repeat(OSS_CHAT_MAX_HISTORY_CHARS + 1))])).toEqual([]);
   });
 });

@@ -33,4 +33,15 @@ describe("middleware public API paths", () => {
   it("lets a request with a session cookie through to a non-public path", () => {
     expect(call("/api/organizations", "pd_session=abc").status).toBe(200);
   });
+
+  it("matches public prefixes only on a path segment boundary", () => {
+    for (const path of ["/api/github/webhook", "/api/auth/login", "/invite/abc", "/api/chat"]) {
+      expect(call(path).status).toBe(200);
+    }
+    for (const path of ["/api/githubx", "/api/chatty", "/api/authz/admin", "/invitations"]) {
+      const res = call(path);
+      expect(res.status).toBe(307);
+      expect(res.headers.get("location")).toContain("/login?redirect=");
+    }
+  });
 });
