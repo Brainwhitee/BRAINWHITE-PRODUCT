@@ -5,7 +5,6 @@ import { claimRepo } from "@/lib/analyser/pipeline";
 import { importCheckpointSchema, runImportSlice, startImportRun, type ImportCheckpoint } from "@/lib/analyser/chunked-import";
 import { CONTINUE_JOB, LeaseLostError, PermanentJobError, registerJobHandler, type JobHandler } from "@/lib/jobs/runner";
 import { REPO_SYNC_JOB, activeImportRunIds } from "@/lib/domain/repo-sync";
-import { redactSecrets } from "@/lib/domain/jobs";
 
 // The payload starts as { repositoryId } and carries the import checkpoint once the import has started.
 const payloadSchema = z.object({ repositoryId: z.string().min(1).max(200), import: importCheckpointSchema.optional() });
@@ -59,7 +58,7 @@ export const repoSyncHandler: JobHandler = async (job, ctx) => {
     cp = await runImportSlice(repo.id, cp, { save, hasTime: () => Date.now() < stopAt });
   } catch (e) {
     if (e instanceof LeaseLostError) throw e; // the new owner continues the run
-    console.error("[repo-sync] import step failed", e instanceof Error ? e.name : "unknown error");
+    console.error("[repo-sync] import step failed", describeErrorForLog(e));
     // Retries resume the same run; only the last attempt closes it.
     if (job.attempts >= job.maxAttempts) await failRun(repo.id, cp.runId, e);
     throw e;
@@ -71,8 +70,38 @@ export const repoSyncHandler: JobHandler = async (job, ctx) => {
   await ctx.heartbeat("Sync finished");
 };
 
+// SyncRun.error is shown on the repository page to every member of the org, so it never carries exception text (URLs,
+// file paths, SQL, tokens). The failure is mapped to fixed user-safe text; the server log gets the error name and code
+// only. Open PR #52 (fix/sync-run-error-text) adds the shared src/lib/analyser/sync-error.ts with the same texts; this
+// local copy is replaced by it once both are merged.
+export const SYNC_RUN_ERROR_TEXT = {
+  rateLimit: "GitHub rate limit reached. Try again later.",
+  download: "Could not download the repository from GitHub. Check the owner/name, branch and access permissions.",
+  location: "The repository location is not valid. Use owner/name for GitHub repositories.",
+  localDisabled: "Local folder sources are not enabled on this server.",
+  unknown: "The sync failed. Try again; if it keeps failing, contact support.",
+} as const;
+
+export function syncRunErrorText(e: unknown): string {
+  const msg = e instanceof Error ? e.message : "";
+  if (/rate limit/i.test(msg)) return SYNC_RUN_ERROR_TEXT.rateLimit;
+  if (/must look like owner\/name/i.test(msg)) return SYNC_RUN_ERROR_TEXT.location;
+  if (/local folder sources are disabled/i.test(msg)) return SYNC_RUN_ERROR_TEXT.localDisabled;
+  if (/^GitHub (download|fetch|request) failed/i.test(msg) || /fetch failed|ENOTFOUND|ECONNRESET|ETIMEDOUT/i.test(msg)) {
+    return SYNC_RUN_ERROR_TEXT.download;
+  }
+  return SYNC_RUN_ERROR_TEXT.unknown;
+}
+
+// Name and code only: exception messages can contain tokens in URLs, file paths and SQL.
+function describeErrorForLog(e: unknown): string {
+  if (!(e instanceof Error)) return "non-error thrown";
+  const code = (e as { code?: unknown }).code;
+  return typeof code === "string" || typeof code === "number" ? `${e.name} (${code})` : e.name;
+}
+
 async function failRun(repoId: string, runId: string, e: unknown) {
-  const error = redactSecrets(e instanceof Error ? e.message : "Sync failed").slice(0, 500);
+  const error = syncRunErrorText(e);
   await db.$transaction([
     db.syncRun.updateMany({ where: { id: runId, status: "RUNNING" }, data: { status: "FAILED", finishedAt: new Date(), error, progress: "Failed" } }),
     db.repository.update({ where: { id: repoId }, data: { syncStatus: "FAILED" } }),

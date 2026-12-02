@@ -7,7 +7,7 @@ import { newToken, sha256 } from "@/lib/crypto";
 import { failStaleSyncRuns, requestRepoSync, REPO_SYNC_JOB } from "@/lib/domain/repo-sync";
 import { claimNextJob, saveJobPayload } from "@/lib/domain/jobs";
 import { claimRepo } from "@/lib/analyser/pipeline";
-import { registerJobHandlers, repoSyncHandler } from "@/lib/jobs/handlers/repo-sync";
+import { registerJobHandlers, repoSyncHandler, SYNC_RUN_ERROR_TEXT } from "@/lib/jobs/handlers/repo-sync";
 import { LeaseLostError, runDueJobs } from "@/lib/jobs/runner";
 
 let sessionToken: string | undefined;
@@ -196,7 +196,28 @@ describe("repo.sync handler", () => {
     expect((await jobsOf(org.id))[0]).toMatchObject({ status: "FAILED", attempts: 3 });
     const after = await testDb.repository.findUniqueOrThrow({ where: { id: repo.id }, include: { syncRuns: true } });
     expect(after.syncStatus).toBe("FAILED");
-    expect(after.syncRuns).toMatchObject([{ status: "FAILED", error: "GitHub download failed (404). Check owner/name, branch and access permissions." }]);
+    expect(after.syncRuns).toMatchObject([{ status: "FAILED", error: SYNC_RUN_ERROR_TEXT.download }]);
+  });
+
+  it("stores fixed text, never the exception message, when the last attempt fails, and logs only the error name", async () => {
+    const { org, repo } = await makeOrg("OWNER");
+    const secret = "connect ECONNREFUSED postgres://admin:hunter2@10.0.0.5:5432/prod at /var/task/src/x.ts";
+    loadSource.mockRejectedValue(Object.assign(new TypeError(secret), { code: "E_SECRET" }));
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await requestRepoSync(testDb, { orgId: org.id, repoId: repo.id });
+      for (let i = 0; i < 3; i++) {
+        await testDb.job.updateMany({ where: { orgId: org.id }, data: { nextAttemptAt: new Date(Date.now() - 60_000) } });
+        await runJobs();
+      }
+      const [run] = await testDb.syncRun.findMany({ where: { repoId: repo.id } });
+      expect(run).toMatchObject({ status: "FAILED", error: SYNC_RUN_ERROR_TEXT.unknown });
+      const handlerLogs = logged.mock.calls.filter((args) => args[0] === "[repo-sync] import step failed");
+      expect(handlerLogs.length).toBe(3);
+      for (const args of handlerLogs) expect(args).toEqual(["[repo-sync] import step failed", "TypeError (E_SECRET)"]);
+    } finally {
+      logged.mockRestore();
+    }
   });
 
   it("does not start a second sync while a recent run is RUNNING and retries later", async () => {
