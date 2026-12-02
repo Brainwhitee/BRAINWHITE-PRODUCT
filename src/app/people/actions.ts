@@ -37,7 +37,8 @@ export async function addFeedback(fd: FormData) {
 
 export async function runJobsNow() {
   const me = await requirePermission("paths:manage");
-  const r = await runJobs();
+  // Only the caller's organisation: a Manager must never trigger reminders or reports for other tenants.
+  const r = await runJobs(me.orgId);
   await audit(me.orgId, me.id, "jobs.run", JSON.stringify(r));
   revalidatePath("/dashboard");
 }

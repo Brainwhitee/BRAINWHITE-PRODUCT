@@ -2,6 +2,7 @@ import { db } from "../db";
 import { notify, sendEmail } from "../mailer";
 import { computeMetrics, type Metrics } from "./metrics";
 import { callAi, isAiConfigured } from "../ai";
+import { Prisma, type Report } from "@prisma/client";
 
 const DAY = 86400_000;
 const n = (v: number | null | undefined, unit = "") => (v == null ? "n/a" : `${v}${unit}`);
@@ -77,39 +78,78 @@ async function llmNarrative(m: Metrics, base: string): Promise<string | null> {
   }
 }
 
-export async function generateReport(assignmentId: string, type: "WEEKLY" | "FINAL") {
+const isUniqueViolation = (e: unknown) => e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002";
+
+// Claim first, then generate, then fill. With a periodKey (scheduler), the row is created before the LLM call and
+// the emails; a concurrent tick hits the (assignmentId, type, periodKey) unique index and gets null, so it neither
+// calls the LLM nor sends email. The claimed row already holds real metrics and the template narrative, so it is a
+// valid report even if the process dies before the LLM rewrite. Manual reports pass no key and never collide.
+export async function generateReport(assignmentId: string, type: "WEEKLY" | "FINAL"): Promise<Report>;
+export async function generateReport(assignmentId: string, type: "WEEKLY" | "FINAL", opts: { periodKey: string }): Promise<Report | null>;
+export async function generateReport(assignmentId: string, type: "WEEKLY" | "FINAL", opts: { periodKey?: string } = {}) {
   const a = await db.assignment.findUniqueOrThrow({ where: { id: assignmentId }, include: { path: true } });
   const end = new Date();
   const start = type === "FINAL" ? a.startDate : new Date(end.getTime() - 7 * DAY);
   const m = await computeMetrics(assignmentId, start, end);
   const base = templateNarrative(m, type);
-  const narrative = (await llmNarrative(m, base)) ?? base;
-  const report = await db.report.create({
-    data: { orgId: a.orgId, assignmentId, type, periodStart: start, periodEnd: end, metrics: JSON.stringify(m), narrative },
-  });
-  const recipients = new Set([a.mentorId, a.path.createdBy].filter(Boolean) as string[]);
-  for (const id of recipients) {
-    const u = await db.user.findUnique({ where: { id } });
-    if (!u) continue;
-    await sendEmail(a.orgId, u.email, `${type === "FINAL" ? "Final" : "Weekly"} onboarding report: ${m.candidate.name}`, `${narrative}\n\nFull report: ${process.env.APP_URL}/reports/${report.id}`);
-    await notify(id, `${type === "FINAL" ? "Final" : "Weekly"} report ready`, m.candidate.name);
+  let report;
+  try {
+    report = await db.report.create({
+      data: { orgId: a.orgId, assignmentId, type, periodKey: opts.periodKey, periodStart: start, periodEnd: end, metrics: JSON.stringify(m), narrative: base },
+    });
+  } catch (e) {
+    if (opts.periodKey && isUniqueViolation(e)) return null;
+    throw e;
   }
-  await db.report.update({ where: { id: report.id }, data: { sentAt: new Date() } });
-  return report;
+  const narrative = (await llmNarrative(m, base)) ?? base;
+  if (narrative !== base) report = await db.report.update({ where: { id: report.id }, data: { narrative } });
+  const recipientIds = [...new Set([a.mentorId, a.path.createdBy].filter(Boolean) as string[])];
+  const recipients = await db.user.findMany({ where: { id: { in: recipientIds } } });
+  for (const u of recipients) {
+    await sendEmail(a.orgId, u.email, `${type === "FINAL" ? "Final" : "Weekly"} onboarding report: ${m.candidate.name}`, `${narrative}\n\nFull report: ${process.env.APP_URL}/reports/${report.id}`);
+    await notify(u.id, `${type === "FINAL" ? "Final" : "Weekly"} report ready`, m.candidate.name);
+  }
+  return db.report.update({ where: { id: report.id }, data: { sentAt: new Date() } });
+}
+
+export const JOBS_PAGE_SIZE = 200;
+
+// Open task assignments that still need a reminder or an overdue alert, read in id-cursor pages so a tick never
+// loads every row at once. Candidates are loaded with one query per page instead of one per row.
+async function* tasksNeedingAlerts(now: Date, orgId: string | undefined, pageSize: number) {
+  let cursor: string | undefined;
+  for (;;) {
+    const page = await db.taskAssignment.findMany({
+      where: {
+        status: { not: "DONE" },
+        ...(cursor ? { id: { gt: cursor } } : {}),
+        ...(orgId ? { assignment: { orgId } } : {}),
+        OR: [
+          { reminderSent: false, dueAt: { gt: now, lte: new Date(now.getTime() + DAY) } },
+          { overdueAlerted: false, dueAt: { lt: now } },
+        ],
+      },
+      include: { task: true, assignment: { include: { path: true } } },
+      orderBy: { id: "asc" },
+      take: pageSize,
+    });
+    if (page.length === 0) return;
+    const users = await db.user.findMany({ where: { id: { in: [...new Set(page.map((t) => t.assignment.userId))] } } });
+    const byId = new Map(users.map((u) => [u.id, u]));
+    for (const t of page) yield [t, byId.get(t.assignment.userId)] as const;
+    if (page.length < pageSize) return;
+    cursor = page[page.length - 1].id;
+  }
 }
 
 // Scheduled work: deadline reminders/alerts (ADM-20), weekly reports (ADM-24), final reports (ADM-25).
-export async function runJobs() {
+// orgId limits the run to one organisation (manual "Run Background Jobs"); the scheduler passes none.
+export async function runJobs(orgId?: string, opts: { pageSize?: number } = {}) {
   const now = new Date();
   const out = { reminders: 0, overdue: 0, weekly: 0, final: 0 };
 
-  const open = await db.taskAssignment.findMany({
-    where: { status: { not: "DONE" } },
-    include: { task: true, assignment: { include: { path: true } } },
-  });
-  for (const t of open) {
+  for await (const [t, cand] of tasksNeedingAlerts(now, orgId, opts.pageSize ?? JOBS_PAGE_SIZE)) {
     const left = t.dueAt.getTime() - now.getTime();
-    const cand = await db.user.findUnique({ where: { id: t.assignment.userId } });
     if (!cand) continue;
     if (left > 0 && left <= DAY && !t.reminderSent) {
       await sendEmail(t.assignment.orgId, cand.email, `Reminder: "${t.task.title}" is due within 24h`, `Due ${t.dueAt.toString()}\n${process.env.APP_URL}/tasks/${t.id}`);
@@ -117,27 +157,29 @@ export async function runJobs() {
       await db.taskAssignment.update({ where: { id: t.id }, data: { reminderSent: true } });
       out.reminders++;
     }
-    if (left < 0 && !t.overdueAlerted) {
+    // Claim the flag atomically first so overlapping ticks cannot both notify.
+    if (left < 0 && !t.overdueAlerted && (await db.taskAssignment.updateMany({ where: { id: t.id, overdueAlerted: false }, data: { overdueAlerted: true } })).count > 0) {
       for (const id of new Set([t.assignment.mentorId, t.assignment.path.createdBy].filter(Boolean) as string[]))
         await notify(id, "Task overdue", `${cand.name}: ${t.task.title}`);
-      await db.taskAssignment.update({ where: { id: t.id }, data: { overdueAlerted: true } });
       out.overdue++;
     }
   }
 
-  const active = await db.assignment.findMany({ where: { status: "ACTIVE" }, include: { reports: true } });
+  const active = await db.assignment.findMany({
+    where: { status: "ACTIVE", ...(orgId ? { orgId } : {}) },
+    include: { reports: { where: { type: "WEEKLY" }, orderBy: { createdAt: "desc" }, take: 1 } },
+  });
   for (const a of active) {
-    const last = a.reports.filter((r) => r.type === "WEEKLY").sort((x, y) => y.createdAt.getTime() - x.createdAt.getTime())[0];
+    const last = a.reports[0];
     const since = last ? last.createdAt : a.startDate;
     if (a.startDate <= now && now.getTime() - since.getTime() >= 7 * DAY) {
-      await generateReport(a.id, "WEEKLY");
-      out.weekly++;
+      // Ticks that read the same `since` share one key, so the unique index lets only one of them generate.
+      if (await generateReport(a.id, "WEEKLY", { periodKey: since.toISOString() })) out.weekly++;
     }
   }
-  const completed = await db.assignment.findMany({ where: { status: "COMPLETED", reports: { none: { type: "FINAL" } } } });
+  const completed = await db.assignment.findMany({ where: { status: "COMPLETED", ...(orgId ? { orgId } : {}), reports: { none: { type: "FINAL" } } } });
   for (const a of completed) {
-    await generateReport(a.id, "FINAL");
-    out.final++;
+    if (await generateReport(a.id, "FINAL", { periodKey: "final" })) out.final++;
   }
   return out;
 }
