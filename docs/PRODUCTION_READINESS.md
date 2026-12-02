@@ -25,6 +25,7 @@ Agents: read this before every task and update it when you change anything below
 | GITHUB_WEBHOOK_SECRET | yes | you choose, set in GitHub webhook | webhook rejected |
 | AUTO_SYNC_ON_PUSH | no | set to `true` to enable | off: pushes do not trigger a sync (default, safe on deploy) |
 | GEMINI_API_KEY / GROQ_API_KEY | optional | aistudio.google.com / console.groq.com | "AI not configured" state |
+| MAX_LLM_MODULE_SUMMARIES / MAX_LLM_SUMMARIES | no | whole numbers 0-500 (defaults 25 / 26) | defaults apply; a malformed value fails the sync with a clear error |
 | GitHub OAuth id/secret | optional | GitHub OAuth app | dev form disabled in prod |
 | GITHUB_APP_CLIENT_ID / GITHUB_APP_CLIENT_SECRET | yes, to connect a GitHub App installation | GitHub App settings > General (enable user authorization during installation) | installs rejected as unverifiable |
 | Google OAuth id/secret | optional | Google Cloud Console | Google button shows "not configured" |
