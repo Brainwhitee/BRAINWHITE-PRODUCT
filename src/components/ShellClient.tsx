@@ -7,6 +7,7 @@ import { can, type Permission } from "@/lib/rbac";
 import { SidebarNav, MobileNavToggle, type NavItemConfig } from "./SidebarNav";
 import { LogOut, Mail, Loader2, X } from "lucide-react";
 import { ThemeToggle } from "./app-fx";
+import { verificationBannerCopy } from "@/lib/verification-banner";
 
 export interface ShellUser {
   id?: string;
@@ -23,11 +24,13 @@ export function ShellClient({
   children,
   wide,
   theme,
+  emailConfigured,
 }: {
   user: ShellUser;
   children: React.ReactNode;
   wide?: boolean;
   theme: "dark" | "light";
+  emailConfigured: boolean;
 }) {
   const staff = user.role !== "CANDIDATE";
 
@@ -69,6 +72,7 @@ export function ShellClient({
 
   // Email verification banner for unverified users
   const isVerified = user.emailVerifiedAt !== undefined && user.emailVerifiedAt !== null;
+  const bannerCopy = verificationBannerCopy({ email: user.email, emailConfigured });
   const [verifiedLocally, setVerifiedLocally] = useState(false);
   const [dismissed, setDismissed] = useState(false);
   const [resending, setResending] = useState(false);
@@ -96,11 +100,10 @@ export function ShellClient({
         <div className="flex items-start gap-3">
           <Mail className="w-5 h-5 mt-0.5 shrink-0 text-amber-700" />
           <div className="flex-1 min-w-0">
-            <p className="font-bold text-sm text-amber-950">Verify your email address</p>
-            <p className="text-xs text-amber-800 mt-0.5">
-              We sent a verification link to <strong className="font-semibold">{user.email}</strong>. Check your inbox and spam folder to confirm your address.
-            </p>
+            <p className="font-bold text-sm text-amber-950">{bannerCopy.title}</p>
+            <p className="text-xs text-amber-800 mt-0.5">{bannerCopy.body}</p>
             <div className="flex flex-wrap items-center gap-3 mt-2.5">
+              {bannerCopy.canResend && (
               <button
                 onClick={handleResendVerification}
                 disabled={resending}
@@ -118,6 +121,7 @@ export function ShellClient({
                   </>
                 )}
               </button>
+              )}
               {resendMessage && <span className="text-xs font-medium text-amber-800">{resendMessage}</span>}
             </div>
           </div>

@@ -9,7 +9,8 @@ import { db } from "@/lib/db";
 import type { DbClient } from "@/lib/db";
 import { createSession, destroySession, homeFor, requirePermission, requireUser } from "@/lib/auth";
 import { encrypt, newToken, sha256 } from "@/lib/crypto";
-import { appUrl } from "@/lib/config";
+import { appUrl, isEmailConfigured } from "@/lib/config";
+import { EMAIL_NOT_CONFIGURED_MESSAGE } from "@/lib/verification-banner";
 import { audit } from "@/lib/audit";
 import { notify, sendEmail } from "@/lib/mailer";
 import { rateLimitDb } from "@/lib/rate-limit";
@@ -98,8 +99,9 @@ export async function verifyEmailAction(token: string): Promise<FormState> {
 
 export async function resendVerificationAction(): Promise<FormState> {
   const me = await requireUser();
+  if (!isEmailConfigured()) return { error: EMAIL_NOT_CONFIGURED_MESSAGE };
   const sent = await issueEmailVerification(db, me.id);
-  if (!sent) return { error: "Verification email is not available. Add a Resend key or you are already verified." };
+  if (!sent) return { error: "Your email address is already verified." };
   return { success: true, emailSent: true };
 }
 
