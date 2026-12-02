@@ -119,6 +119,10 @@ model Invitation {
   invitedBy String
   pathId    String?
   startDate DateTime?
+  // True only when the CURRENT token was handed to the email provider successfully. Accepting
+  // then proves the invitee reads that mailbox, so the account starts verified. False when the raw
+  // link was shown to a manager (Copy link, one-time link) or the email failed.
+  deliveredByEmail Boolean @default(false)
   createdAt DateTime @default(now())
 
   @@index([orgId])

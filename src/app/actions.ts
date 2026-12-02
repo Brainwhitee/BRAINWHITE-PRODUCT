@@ -15,7 +15,7 @@ import { notify, sendEmail } from "@/lib/mailer";
 import { rateLimitDb } from "@/lib/rate-limit";
 import { syncRepository } from "@/lib/analyser/pipeline";
 import { createAssignment } from "@/lib/domain/assign";
-import { rotateInviteToken } from "@/lib/domain/invitations";
+import { markInviteEmailed, rotateInviteToken } from "@/lib/domain/invitations";
 import {
   issueEmailVerification,
   signupTx,
@@ -123,24 +123,26 @@ async function issueInvite(
   role: string,
 ) {
   const token = newToken();
-  await client.invitation.create({
+  const tokenHash = sha256(token);
+  const invitation = await client.invitation.create({
     data: {
       orgId,
       email,
       role,
       invitedBy: inviterId,
-      tokenHash: sha256(token),
+      tokenHash,
       expiresAt: new Date(Date.now() + INVITE_TTL_MS),
     },
   });
   const link = `${appUrl()}/invite/${token}`;
-  await sendEmail(
+  const { sent } = await sendEmail(
     orgId,
     email,
     `You are invited to join ${orgName}`,
     `${inviterName} invited you to ${orgName} as ${role.toLowerCase()}.\n\nAccept: ${link}\n\nThis link expires in 7 days.`,
     { client }
   );
+  if (sent) await markInviteEmailed(invitation.id, tokenHash, client);
 }
 
 export async function inviteMember(_: FormState, fd: FormData): Promise<FormState> {
@@ -194,7 +196,9 @@ export async function acceptInvite(token: string, _: FormState, fd: FormData): P
   if (password.length < 8) return { error: "Password must be at least 8 characters" };
   if (await db.user.findUnique({ where: { email: inv.email } })) return { error: "Account already exists. Log in instead." };
 
-  // Email is locked to the invited address and verified automatically through private invite token
+  // The email is locked to the invited address. Accepting proves mailbox ownership only when this
+  // token reached the invitee by email; a link handed to a manager (Copy link, failed email) does
+  // not, so that account starts unverified and goes through normal email verification.
   const user = await db.user.create({
     data: {
       orgId: inv.orgId,
@@ -202,11 +206,12 @@ export async function acceptInvite(token: string, _: FormState, fd: FormData): P
       email: inv.email,
       role: inv.role,
       passwordHash: await bcrypt.hash(password, 12),
-      emailVerifiedAt: new Date(),
+      emailVerifiedAt: inv.deliveredByEmail ? new Date() : null,
     },
   });
   await db.invitation.update({ where: { id: inv.id }, data: { status: "ACCEPTED" } });
   await audit(inv.orgId, user.id, "invite.accepted", inv.email);
+  if (!inv.deliveredByEmail) await issueEmailVerification(db, user.id);
   await notify(inv.invitedBy, "Invite accepted", `${name} (${inv.email}) joined.`);
 
   if (inv.pathId) {

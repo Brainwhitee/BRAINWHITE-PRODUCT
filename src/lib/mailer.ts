@@ -49,27 +49,35 @@ export function wrapInEmailTemplate(contentHtml: string, title?: string): string
 </html>`;
 }
 
+// sent is true only when Resend accepted the message. Callers that put a credential in the email
+// (invites) use it to record how that credential was delivered.
+export type SendEmailResult = { sent: boolean };
+
 export async function sendEmail(
   orgId: string,
   to: string,
   subject: string,
   body: string,
   opts?: { html?: boolean; client?: DbClient }
-) {
+): Promise<SendEmailResult> {
   const contentHtml = opts?.html ? body : textToHtml(body);
   const html = wrapInEmailTemplate(contentHtml, subject);
   const client = opts?.client ?? db;
   const from = getFromEmail();
   const resend = getResend();
 
+  let sent = false;
   if (resend) {
     try {
-      await resend.emails.send({
+      // The SDK reports API failures in `error` instead of throwing.
+      const { error } = await resend.emails.send({
         from,
         to,
         subject,
         html,
       });
+      if (error) console.error("[resend] send failed:", error.name);
+      else sent = true;
     } catch (err) {
       console.error("[resend] send failed:", err);
     }
@@ -82,6 +90,7 @@ export async function sendEmail(
     // Ignore FK errors in tests where org may not exist in this transaction scope
     console.warn("[mailer] EmailLog create failed (likely test rollback):", (err as Error).message);
   }
+  return { sent };
 }
 
 export async function notify(userId: string, title: string, body: string, client?: DbClient) {
