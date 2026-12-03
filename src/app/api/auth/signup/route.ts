@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { logServerError } from "@/lib/safe-error";
 import { signupTx } from "@/lib/domain/auth";
 import { createSession } from "@/lib/auth";
 import { audit } from "@/lib/audit";
@@ -59,9 +60,9 @@ export async function POST(req: NextRequest) {
       emailSent: result.data.verificationSent,
     });
   } catch (err: unknown) {
-    console.error("Signup route error:", err);
+    logServerError("auth/signup", err);
     return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Internal signup error" },
+      { error: "Sign-up failed. Try again." },
       { status: 500 }
     );
   }

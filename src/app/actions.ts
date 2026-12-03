@@ -15,6 +15,8 @@ import { notify, sendEmail } from "@/lib/mailer";
 import { rateLimitDb } from "@/lib/rate-limit";
 import { syncRepository } from "@/lib/analyser/pipeline";
 import { createAssignment } from "@/lib/domain/assign";
+import { parseGithubRepo } from "@/lib/github-repo";
+import { rotateInviteToken } from "@/lib/domain/invitations";
 import {
   issueEmailVerification,
   signupTx,
@@ -120,6 +122,7 @@ async function issueInvite(
   inviterName: string,
   email: string,
   role: string,
+  carry: { pathId?: string | null; startDate?: Date | null } = {},
 ) {
   const token = newToken();
   await client.invitation.create({
@@ -128,6 +131,8 @@ async function issueInvite(
       email,
       role,
       invitedBy: inviterId,
+      pathId: carry.pathId ?? null,
+      startDate: carry.startDate ?? null,
       tokenHash: sha256(token),
       expiresAt: new Date(Date.now() + INVITE_TTL_MS),
     },
@@ -166,9 +171,29 @@ export async function resendInvite(fd: FormData) {
   const inv = await db.invitation.findFirst({ where: { id: String(fd.get("id")), orgId: me.orgId } });
   if (!inv || inv.status === "ACCEPTED") return;
   await db.invitation.update({ where: { id: inv.id }, data: { status: "REVOKED" } });
-  await issueInvite(db, me.orgId, me.org.name, me.id, me.name, inv.email, inv.role);
+  // Keep the assigned path and start date so the joiner still lands on their onboarding.
+  // A path deleted since the original invite is dropped rather than failing the accept later.
+  const path = inv.pathId
+    ? await db.learningPath.findFirst({ where: { id: inv.pathId, orgId: me.orgId }, select: { id: true } })
+    : null;
+  await issueInvite(db, me.orgId, me.org.name, me.id, me.name, inv.email, inv.role, {
+    pathId: path?.id ?? null,
+    startDate: path ? inv.startDate : null,
+  });
   await audit(me.orgId, me.id, "invite.resent", inv.email);
   revalidatePath("/team");
+}
+
+// "Copy link": raw tokens are never stored, so this rotates the token and returns a fresh link once.
+export async function regenerateInviteLink(invitationId: string): Promise<{ link?: string; error?: string }> {
+  const me = await requirePermission("members:invite");
+  const id = z.string().min(1).max(64).safeParse(invitationId);
+  if (!id.success) return { error: "Invalid invitation." };
+  const token = await rotateInviteToken(me.orgId, id.data);
+  if (!token) return { error: "This invitation is no longer pending." };
+  await audit(me.orgId, me.id, "invite.link-copied", id.data);
+  revalidatePath("/team");
+  return { link: `${appUrl()}/invite/${token}` };
 }
 
 export async function acceptInvite(token: string, _: FormState, fd: FormData): Promise<FormState> {
@@ -248,7 +273,9 @@ export async function addRepository(_: FormState, fd: FormData): Promise<FormSta
     })
     .safeParse({ ...Object.fromEntries(fd), branch: String(fd.get("branch") || "main") });
   if (!p.success) return { error: "Fill in project name, source and location" };
-  const { projectName, source, location, branch } = p.data;
+  const { projectName, source, branch } = p.data;
+  const location = p.data.location.trim();
+  if (source === "github" && !parseGithubRepo(location)) return { error: "GitHub location must look like owner/name" };
   if (source === "local" && process.env.ALLOW_LOCAL_REPOS !== "true") return { error: "Local folders are disabled on this server" };
 
   let project = await db.project.findFirst({ where: { orgId: me.orgId, name: projectName } });
