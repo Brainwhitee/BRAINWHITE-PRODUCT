@@ -140,7 +140,7 @@ export async function linkPullRequest(me: Caller, input: unknown): Promise<LinkP
   } else {
     try {
       row = await db.pullRequest.create({
-        data: { orgId: me.orgId, repoFullName: repoPath, number: pr.number, authorUserId: me.id, taskAssignmentId: ta.id, title: ta.task.title, branch: "", ...fromGithub },
+        data: { orgId: me.orgId, repoFullName: repoPath, number: pr.number, authorUserId: me.id, taskAssignmentId: ta.id, ...fromGithub },
       });
     } catch (e) {
       // Legacy global (repoFullName, number) uniqueness can hide another org's row. Org-scoped uniqueness is a
