@@ -35,6 +35,9 @@ export function ShellClient({
   const navItems: NavItemConfig[] = staff
     ? [
         { label: "Dashboard", href: "/dashboard", iconName: "LayoutDashboard" },
+        ...(can(user.role, "members:view")
+          ? [{ label: "Inbox", href: "/inbox", iconName: "Inbox" as const }]
+          : []),
         ...(can(user.role, "paths:manage") || can(user.role, "members:view")
           ? [{ label: "Learning Paths", href: "/paths", iconName: "GraduationCap" as const }]
           : []),
