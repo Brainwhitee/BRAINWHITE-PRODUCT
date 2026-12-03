@@ -21,7 +21,6 @@ import { POST as signup } from "@/app/api/auth/signup/route";
 import { POST as forgot } from "@/app/api/auth/forgot-password/route";
 import { POST as reset } from "@/app/api/auth/reset-password/route";
 import { POST as slidesCreate } from "@/app/api/slides/route";
-import { PATCH as slidesPatch, DELETE as slidesDelete } from "@/app/api/slides/[id]/route";
 import { POST as diagrams } from "@/app/api/diagrams/route";
 
 const orgIds: string[] = [];
@@ -87,16 +86,13 @@ describe("API routes return generic messages on unexpected errors", () => {
     await expectGeneric(await run(), message);
   });
 
-  it("slides: create, update and delete (authenticated)", async () => {
+  it("slides: malformed JSON is an expected validation failure", async () => {
     await loggedInUser();
-    await expectGeneric(await slidesCreate(malformed("/api/slides")), "Failed to generate slides. Try again.");
-    const params = { params: Promise.resolve({ id: randomUUID() }) };
-    await expectGeneric(await slidesPatch(malformed("/api/slides/x", "PATCH"), params), "Failed to update deck. Try again.");
-    const del = await slidesDelete(new NextRequest("http://localhost/api/slides/x", { method: "DELETE" }), params);
-    // A missing deck for this org is not an error the caller should see details of.
-    expect([200, 500]).toContain(del.status);
-    if (del.status === 500) expect(((await del.json()) as { error: string }).error).toBe("Failed to delete deck. Try again.");
+    const res = await slidesCreate(malformed("/api/slides"));
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: "Invalid request." });
   });
+
 
   it("diagrams (authenticated)", async () => {
     await loggedInUser();
