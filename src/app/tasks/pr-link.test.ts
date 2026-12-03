@@ -222,14 +222,16 @@ describe("pull_request webhook after an unconfirmed link", () => {
     expect((await testDb.taskAssignment.findUniqueOrThrow({ where: { id: a.ta.id } })).status).toBe("IN_REVIEW");
   });
 
-  it("moves a wrong claim to the real author and leaves the claimant's task unchanged", async () => {
+  it("leaves the existing row's author and task link unchanged when GitHub reports a different author", async () => {
     const a = await makeOrg("hookbad", { connected: false });
     await testDb.user.update({ where: { id: a.other.id }, data: { githubUsername: "other-gh" } });
     await loginAs(a.cand.id);
     await linkMyPullRequest(undefined, form(a.ta.id, `https://github.com/${a.repo.location}/pull/22`));
     await processGithubEvent(a.org.id, "pull_request", event(a.repo.location, 22, "other-gh"));
-    expect(await testDb.pullRequest.findFirstOrThrow({ where: { orgId: a.org.id, number: 22 } })).toMatchObject({ authorUserId: a.other.id, taskAssignmentId: null });
-    expect((await testDb.taskAssignment.findUniqueOrThrow({ where: { id: a.ta.id } })).status).toBe("IN_PROGRESS");
+    // Reconciliation is deferred until PullRequest uniqueness is org-scoped: the webhook must not
+    // rewrite authorUserId/taskAssignmentId on the global (repoFullName, number) key.
+    expect(await testDb.pullRequest.findFirstOrThrow({ where: { orgId: a.org.id, number: 22 } })).toMatchObject({ authorUserId: a.cand.id, taskAssignmentId: a.ta.id });
+    expect((await testDb.taskAssignment.findUniqueOrThrow({ where: { id: a.ta.id } })).status).toBe("IN_REVIEW");
   });
 });
 describe("pr-link helpers", () => {
