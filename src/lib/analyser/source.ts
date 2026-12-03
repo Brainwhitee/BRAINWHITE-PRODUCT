@@ -40,12 +40,12 @@ export async function loadSource(
 
   // GitHub public repo (or private with GitHub App installation token / custom PAT) via tarball download
   if (!/^[\w.-]+\/[\w.-]+$/.test(location)) throw new Error("GitHub source must look like owner/name");
-  const authToken = token || process.env.GITHUB_TOKEN;
+  const authToken = token;
   const headers: Record<string, string> = { "User-Agent": "brainwhite" };
   if (authToken) headers.Authorization = `Bearer ${authToken}`;
 
   const res = await fetchWithRetry(`${process.env.GITHUB_CODELOAD_BASE ?? "https://codeload.github.com"}/${location}/tar.gz/${encodeURIComponent(branch)}`, { headers });
-  if (!res.ok || !res.body) throw new Error(rateLimitHint(res) ?? `GitHub download failed (${res.status}). Check owner/name, branch and access permissions.`);
+  if (!res.ok || !res.body) throw new Error(rateLimitHint(res) ?? `GitHub download failed (${res.status}). Check owner/name, branch and access permissions.${authToken ? "" : " No GitHub access is connected for this organisation: install the GitHub App or save a token, then retry."}`);
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "brainwhite-"));
   await streamPipeline(Readable.fromWeb(res.body as never), tar.x({ cwd: dir, strip: 1 }));
 
