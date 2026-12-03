@@ -29,6 +29,7 @@ model Organisation {
   githubEvents GithubEvent[]
   slideDecks   SlideDeck[]
   jobs         Job[]
+  missions     Mission[]
 }
 
 // role: OWNER | MANAGER | MENTOR | CANDIDATE
@@ -192,6 +193,7 @@ model Repository {
   modules       Module[]
   files         File[]
   syncRuns      SyncRun[]
+  missions      Mission[]
 
   @@index([orgId])
 }
@@ -321,7 +323,56 @@ model LearningPath {
   handouts    Handout[]
   tasks       Task[]
   assignments Assignment[]
+  missions    Mission[]
 
+  @@index([orgId])
+}
+
+// ---------- Missions (V2): one service, one real task, a rubric; one row per version ----------
+// See docs/plans/2026-12-02-mission-model.md. PUBLISHED and ARCHIVED rows are immutable (domain-enforced);
+// editing a published mission creates the next version in the same lineage.
+// status: DRAFT | PUBLISHED | ARCHIVED
+model Mission {
+  id              String   @id @default(cuid())
+  orgId           String
+  org             Organisation @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  lineageId       String
+  version         Int      @default(1)
+  status          String   @default("DRAFT")
+  repoId          String
+  repo            Repository @relation(fields: [repoId], references: [id], onDelete: Restrict)
+  pathId          String?
+  path            LearningPath? @relation(fields: [pathId], references: [id], onDelete: SetNull)
+  ownerId         String
+  mentorId        String
+  title           String
+  taskTitle       String
+  taskDescription String   @default("")
+  taskAcceptance  String   @default("[]") // JSON array of strings, same shape as Task.acceptance
+  sourceSha       String?  // Repository.lastSyncedSha pinned at publish
+  publishedAt     DateTime?
+  publishedById   String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  criteria        MissionCriterion[]
+
+  @@unique([lineageId, version])
+  @@index([orgId, status])
+  @@index([orgId, repoId])
+  @@index([repoId])
+  @@index([pathId])
+}
+
+model MissionCriterion {
+  id        String  @id @default(cuid())
+  orgId     String
+  missionId String
+  mission   Mission @relation(fields: [missionId], references: [id], onDelete: Cascade)
+  text      String
+  required  Boolean @default(true)
+  order     Int     @default(0)
+
+  @@index([missionId])
   @@index([orgId])
 }
 

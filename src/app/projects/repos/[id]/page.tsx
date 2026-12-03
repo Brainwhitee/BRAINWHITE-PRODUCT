@@ -7,10 +7,12 @@ import { isAiConfigured } from "@/lib/ai";
 import { Shell } from "@/components/Shell";
 import { AutoRefresh } from "@/components/AutoRefresh";
 import { disconnectRepo, syncNow } from "../../../actions";
+import { REPO_HAS_MISSIONS_MESSAGE } from "@/lib/domain/repo-disconnect";
 
-export default async function RepoPage({ params }: { params: Promise<{ id: string }> }) {
+export default async function RepoPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ error?: string }> }) {
   const me = await requirePermission("codebase:view");
   const { id } = await params;
+  const { error } = await searchParams;
   const repo = await db.repository.findFirst({
     where: { id, orgId: me.orgId },
     include: {
@@ -36,6 +38,8 @@ export default async function RepoPage({ params }: { params: Promise<{ id: strin
   return (
     <Shell user={me}>
       {running && <AutoRefresh />}
+      {error === "has_missions" && <p role="alert" className="mb-4 text-sm text-red-600">{REPO_HAS_MISSIONS_MESSAGE}</p>}
+      {error === "disconnect_failed" && <p role="alert" className="mb-4 text-sm text-red-600">The repository could not be disconnected.</p>}
       <div className="mb-4 flex items-start justify-between">
         <div>
           <p className="text-xs text-slate-500">{repo.project.name}</p>
