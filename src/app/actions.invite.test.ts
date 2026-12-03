@@ -14,6 +14,19 @@ vi.mock("next/headers", () => ({
 }));
 vi.mock("next/cache", () => ({ revalidatePath: () => undefined }));
 
+// Capture the outgoing body before the real mailer redacts the token in EmailLog (#60).
+const outgoing = vi.hoisted(() => ({ bodies: [] as string[] }));
+vi.mock("@/lib/mailer", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/mailer")>();
+  return {
+    ...actual,
+    sendEmail: async (...args: Parameters<typeof actual.sendEmail>) => {
+      outgoing.bodies.push(args[3]);
+      return actual.sendEmail(...args);
+    },
+  };
+});
+
 import { acceptInvite, resendInvite } from "./actions";
 
 const run = Math.random().toString(36).slice(2, 10);
@@ -59,6 +72,7 @@ async function seedInvite(orgId: string, inviterId: string, extra: { pathId?: st
 
 beforeEach(() => {
   jar.clear();
+  outgoing.bodies.length = 0;
   logSpy();
 });
 
@@ -119,9 +133,13 @@ describe("resendInvite", () => {
     await signIn(mgr.id);
     await resendInvite(form(old.id));
 
-    const mail = await testDb.emailLog.findFirstOrThrow({ where: { orgId: org.id, to: old.email } });
-    const token = /\/invite\/([A-Za-z0-9_-]+)/.exec(mail.body)?.[1];
+    const outgoingBody = outgoing.bodies.find((body) => body.includes("/invite/"));
+    const token = outgoingBody ? /\/invite\/([A-Za-z0-9_-]+)/.exec(outgoingBody)?.[1] : undefined;
     expect(token).toBeTruthy();
+
+    const mail = await testDb.emailLog.findFirstOrThrow({ where: { orgId: org.id, to: old.email } });
+    expect(mail.body).toContain("/invite/[redacted]");
+    expect(mail.body).not.toContain(token as string);
 
     jar.clear();
     const fd = new FormData();
