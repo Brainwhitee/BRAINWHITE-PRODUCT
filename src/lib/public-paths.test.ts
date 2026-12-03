@@ -24,6 +24,8 @@ describe("isPublicPath", () => {
     "/api/chat/stream",
     "/api/cron/tick",
     "/api/cron/tick/",
+    "/api/jobs/run",
+    "/api/jobs/run/",
   ])("allows %s", (path) => {
     expect(isPublicPath(path)).toBe(true);
   });
@@ -50,6 +52,13 @@ describe("isPublicPath", () => {
     "/api/cron/tick-x",
     "/api/cron/tick/x",
     "/api/cron/tickx",
+    // the job runner route is an exact path, never a prefix
+    "/api/jobs",
+    "/api/jobs/run-x",
+    "/api/jobs/run/x",
+    "/api/jobs/runx",
+    "/api/jobs/run/../../organizations",
+    "/api/jobs/run%2F..%2Forganizations",
     "/api/cron/tick/../../organizations",
     "/api/cron/tick%2F..%2Forganizations",
     "/api/cron/tick//",
@@ -105,11 +114,11 @@ describe("middleware public path boundary", () => {
     expect(res.headers.get("location")).toContain("/login?redirect=%2Fdashboard");
   });
 
-  it.each(["/login", "/invite/abc", "/api/auth/login", "/api/cron/tick"])("still serves %s without a session", (path) => {
+  it.each(["/login", "/invite/abc", "/api/auth/login", "/api/cron/tick", "/api/jobs/run"])("still serves %s without a session", (path) => {
     expect(req(path).status).toBe(200);
   });
 
-  it.each(["/api/cron/tick/x", "/api/cron/tick-x"])("redirects logged-out requests for cron sibling %s", (path) => {
+  it.each(["/api/cron/tick/x", "/api/cron/tick-x", "/api/jobs/run/x", "/api/jobs/run-x"])("redirects logged-out requests for scheduler sibling %s", (path) => {
     expect(req(path).status).toBe(307);
   });
 
