@@ -19,6 +19,7 @@ import { heuristicChunk } from "./summarise";
 import { isConfigFile, planSync, type ChangeSet } from "./sync-plan";
 import { fetchWithRetry, rateLimitHint } from "../github-fetch";
 import { githubRepoPath } from "../github-repo";
+import { SYNC_ERROR_TEXT, describeErrorForLog } from "./sync-error";
 
 export type FetchFile = (path: string) => Promise<string | null>;
 const SYMBOL_TYPES = ["CALLS", "REFERENCES", "EXTENDS", "IMPLEMENTS"];
@@ -63,7 +64,7 @@ export async function syncAuto(repoId: string, change: ChangeSet, fetchFile?: Fe
   try {
     return await runIncremental(repo, plan.mode === "noop" ? [] : plan.files, change, plan.reason, fetchFile);
   } catch (e) {
-    console.error(`[sync] ${repo.location}: incremental failed, falling back to full sync:`, e);
+    console.error(`[sync] ${repo.location}: incremental failed, falling back to full sync:`, describeErrorForLog(e));
     return syncRepository(repoId);
   }
 }
@@ -230,9 +231,8 @@ async function runIncremental(repo: RepoRow & { lastSyncedSha: string | null }, 
     });
     return run.id;
   } catch (e) {
-    const msg = e instanceof Error ? e.message : String(e);
     await db.repository.update({ where: { id: repoId }, data: { syncStatus: "FAILED" } });
-    await db.syncRun.update({ where: { id: run.id }, data: { status: "FAILED", finishedAt: new Date(), error: msg, progress: "Incremental failed, falling back to a full sync" } });
+    await db.syncRun.update({ where: { id: run.id }, data: { status: "FAILED", finishedAt: new Date(), error: SYNC_ERROR_TEXT.incremental, progress: "Incremental failed, falling back to a full sync" } });
     throw e; // syncAuto catches this and runs the full sync
   }
 }

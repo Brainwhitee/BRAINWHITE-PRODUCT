@@ -2,25 +2,40 @@ import { db } from "../db";
 import { getOrgGithubToken } from "./github-app";
 import { githubRepoPath } from "../github-repo";
 
-// Creates a GitHub issue when GitHub App / custom PAT / GITHUB_TOKEN + a github-sourced repo exist;
-// otherwise a local placeholder number so the rest of the flow (linking, auto-status) still works in dev (ADM-10).
-export async function createIssueForTask(orgId: string, repoId: string | null, title: string, body: string) {
+export type CreateIssueResult =
+  | { ok: true; number: number; url: string }
+  | { ok: false; reason: "no_repository" | "not_github_repo" | "not_connected" | "github_error"; error: string };
+
+// Creates a real GitHub issue. It never invents an issue number: when GitHub is not connected or the
+// request fails, nothing is returned that could be stored or shown to a candidate as "Closes #N".
+export async function createIssueForTask(orgId: string, repoId: string | null, title: string, body: string): Promise<CreateIssueResult> {
   const repo = repoId ? await db.repository.findFirst({ where: { id: repoId, orgId } }) : null;
+  if (!repo) return { ok: false, reason: "no_repository", error: "Choose a repository to create a GitHub issue, or untick the option." };
+  if (repo.source !== "github") return { ok: false, reason: "not_github_repo", error: "GitHub issues can only be created for repositories connected from GitHub." };
   const token = await getOrgGithubToken(orgId);
-  const repoPath = repo?.source === "github" ? githubRepoPath(repo.location) : null;
-  if (repoPath && token) {
+  if (!token) return { ok: false, reason: "not_connected", error: "GitHub is not connected. Connect GitHub in Settings, or untick the option to create the task without an issue." };
+  const repoPath = githubRepoPath(repo.location);
+  if (!repoPath) return { ok: false, reason: "not_github_repo", error: "The repository location is not valid. Reconnect it using owner/name." };
+
+  try {
     const r = await fetch(`https://api.github.com/repos/${repoPath}/issues`, {
       method: "POST",
       headers: { Authorization: `Bearer ${token}`, "User-Agent": "brainwhite", Accept: "application/vnd.github+json" },
       body: JSON.stringify({ title, body, labels: ["onboarding"] }),
     });
     if (r.ok) {
-      const d = await r.json();
-      return { number: d.number as number, url: d.html_url as string, real: true };
+      const d = (await r.json()) as { number?: unknown; html_url?: unknown };
+      if (typeof d.number === "number" && Number.isSafeInteger(d.number) && typeof d.html_url === "string") {
+        return { ok: true, number: d.number, url: d.html_url };
+      }
+      console.error("[issues] GitHub returned an unexpected issue payload");
+    } else {
+      console.error(`[issues] GitHub issue creation failed with status ${r.status}`);
     }
+  } catch (err) {
+    console.error("[issues] GitHub issue creation request failed:", err instanceof Error ? err.message : "unknown error");
   }
-  const max = await db.task.aggregate({ where: { orgId }, _max: { issueNumber: true } });
-  return { number: (max._max.issueNumber ?? 100) + 1, url: null as string | null, real: false };
+  return { ok: false, reason: "github_error", error: "GitHub did not create the issue. Nothing was saved. Try again, or untick the option to create the task without an issue." };
 }
 
 export async function assignIssue(
