@@ -8,7 +8,7 @@ import { can } from "@/lib/rbac";
 import { audit } from "@/lib/audit";
 import { setTaskStatus, processGithubEvent } from "@/lib/domain/github";
 import { createIssueForTask, parseIssueUrl } from "@/lib/domain/issues";
-import { orgRepoOrNull, orgReviewerOrNull } from "@/lib/domain/org-refs";
+import { orgMentorOrNull, orgRepoOrNull, orgReviewerOrNull } from "@/lib/domain/org-refs";
 import { notify } from "@/lib/mailer";
 import type { FormState } from "../actions";
 
@@ -60,7 +60,7 @@ export async function createTask(_: FormState, fd: FormData): Promise<FormState>
 
 export async function setBlocked(fd: FormData) {
   const me = await requireUser();
-  const ta = await db.taskAssignment.findFirst({ where: { id: String(fd.get("id")), assignment: { userId: me.id } }, include: { assignment: true, task: true } });
+  const ta = await db.taskAssignment.findFirst({ where: { id: String(fd.get("id")), assignment: { userId: me.id, orgId: me.orgId } }, include: { assignment: true, task: true } });
   if (!ta) return;
   if (ta.status === "BLOCKED") {
     await setTaskStatus(ta.id, "IN_PROGRESS", "Unblocked");
@@ -68,7 +68,8 @@ export async function setBlocked(fd: FormData) {
     const reason = String(fd.get("reason") ?? "").slice(0, 500) || "Blocked";
     await db.taskAssignment.update({ where: { id: ta.id }, data: { blockedReason: reason } });
     await setTaskStatus(ta.id, "BLOCKED", reason);
-    if (ta.assignment.mentorId) await notify(ta.assignment.mentorId, "Help requested", `${me.name} is blocked on "${ta.task.title}": ${reason}`);
+    const mentor = await orgMentorOrNull(ta.assignment.orgId, ta.assignment.mentorId);
+    if (mentor) await notify(mentor.id, "Help requested", `${me.name} is blocked on "${ta.task.title}": ${reason}`);
   }
   revalidatePath(`/tasks/${ta.id}`);
 }

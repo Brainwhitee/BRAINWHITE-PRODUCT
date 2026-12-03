@@ -20,6 +20,7 @@ import {
   buildConceptualModuleSummary,
 } from "./summarise";
 import { callAi } from "../ai";
+import { classifySyncError, describeErrorForLog } from "./sync-error";
 
 const sha1 = (s: string) => createHash("sha1").update(s).digest("hex");
 
@@ -414,8 +415,7 @@ export async function syncRepository(repoId: string): Promise<string> {
 
     return run.id;
   } catch (e) {
-    const msg = e instanceof Error ? e.message : String(e);
-    console.error("[pipeline] Repository sync failed:", msg);
+    console.error("[pipeline] Repository sync failed:", describeErrorForLog(e));
     try {
       await db.repository.update({ where: { id: repoId }, data: { syncStatus: "FAILED" } });
       await db.syncRun.update({
@@ -423,7 +423,7 @@ export async function syncRepository(repoId: string): Promise<string> {
         data: {
           status: "FAILED",
           finishedAt: new Date(),
-          error: msg,
+          error: classifySyncError(e),
           progress: "Failed",
           filesParsed: parsed,
         },

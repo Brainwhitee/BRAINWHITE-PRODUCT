@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { testDb } from "tests/setup";
-import { newToken, sha256 } from "@/lib/crypto";
+import { encrypt, newToken, sha256 } from "@/lib/crypto";
 
 let sessionToken: string | undefined;
 vi.mock("next/headers", () => ({
@@ -16,8 +16,10 @@ let n = 0;
 const fetchMock = vi.fn();
 const realFetch = globalThis.fetch;
 
-async function makeOrg(tag: string) {
-  const org = await testDb.organisation.create({ data: { name: `Org ${tag}`, slug: `tsk-${run}-${tag}` } });
+async function makeOrg(tag: string, withGithubToken = true) {
+  const org = await testDb.organisation.create({
+    data: { name: `Org ${tag}`, slug: `tsk-${run}-${tag}`, githubTokenEnc: withGithubToken ? encrypt("org-pat") : null },
+  });
   orgIds.push(org.id);
   const project = await testDb.project.create({ data: { orgId: org.id, name: `proj-${tag}` } });
   const repo = await testDb.repository.create({ data: { orgId: org.id, projectId: project.id, name: `repo-${tag}`, source: "github", location: `acme/${tag}` } });
@@ -44,7 +46,8 @@ beforeEach(() => {
   // Only GitHub is mocked; Prisma talks to the real test database.
   vi.stubGlobal("fetch", ((url: string, init?: RequestInit) =>
     String(url).startsWith("https://api.github.com") ? fetchMock(url, init) : realFetch(url, init)) as typeof fetch);
-  vi.stubEnv("GITHUB_TOKEN", "ghp_test_token");
+  vi.stubEnv("ENCRYPTION_KEY", "a".repeat(64));
+  vi.stubEnv("GITHUB_TOKEN", "ghp_test_server_token_must_not_be_used");
 });
 
 afterEach(async () => {
@@ -75,9 +78,8 @@ describe("createTask with createIssue", () => {
     expect(await taskCount(org.id)).toBe(0);
   });
 
-  it("saves nothing and says GitHub is not connected when there is no token", async () => {
-    vi.stubEnv("GITHUB_TOKEN", "");
-    const { org, repo, login } = await makeOrg("nc");
+  it("saves nothing and says GitHub is not connected when the org has no credentials, even with a server token set", async () => {
+    const { org, repo, login } = await makeOrg("nc", false);
     await login("OWNER");
     const res = await createTask(undefined, form(repo.id));
     expect(res?.error).toMatch(/not connected/i);
