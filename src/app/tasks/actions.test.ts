@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { testDb } from "tests/setup";
-import { newToken, sha256 } from "@/lib/crypto";
+import { encrypt, newToken, sha256 } from "@/lib/crypto";
 
 let sessionToken: string | undefined;
 vi.mock("next/headers", () => ({
@@ -16,8 +16,15 @@ let n = 0;
 const fetchMock = vi.fn();
 const realFetch = globalThis.fetch;
 
-async function makeOrg(tag: string) {
-  const org = await testDb.organisation.create({ data: { name: `Org ${tag}`, slug: `tsk-${run}-${tag}` } });
+async function makeOrg(tag: string, withToken = true) {
+  const org = await testDb.organisation.create({
+    data: {
+      name: `Org ${tag}`,
+      slug: `tsk-${run}-${tag}`,
+      // GitHub is connected through the org's stored token (GitHub App/PAT), not process.env.
+      githubTokenEnc: withToken ? encrypt("ghp_test_token") : null,
+    },
+  });
   orgIds.push(org.id);
   const project = await testDb.project.create({ data: { orgId: org.id, name: `proj-${tag}` } });
   const repo = await testDb.repository.create({ data: { orgId: org.id, projectId: project.id, name: `repo-${tag}`, source: "github", location: `acme/${tag}` } });
@@ -44,7 +51,6 @@ beforeEach(() => {
   // Only GitHub is mocked; Prisma talks to the real test database.
   vi.stubGlobal("fetch", ((url: string, init?: RequestInit) =>
     String(url).startsWith("https://api.github.com") ? fetchMock(url, init) : realFetch(url, init)) as typeof fetch);
-  vi.stubEnv("GITHUB_TOKEN", "ghp_test_token");
 });
 
 afterEach(async () => {
@@ -76,8 +82,7 @@ describe("createTask with createIssue", () => {
   });
 
   it("saves nothing and says GitHub is not connected when there is no token", async () => {
-    vi.stubEnv("GITHUB_TOKEN", "");
-    const { org, repo, login } = await makeOrg("nc");
+    const { org, repo, login } = await makeOrg("nc", false);
     await login("OWNER");
     const res = await createTask(undefined, form(repo.id));
     expect(res?.error).toMatch(/not connected/i);
@@ -86,8 +91,7 @@ describe("createTask with createIssue", () => {
   });
 
   it("still creates a task without an issue when createIssue is off, with null number and url", async () => {
-    vi.stubEnv("GITHUB_TOKEN", "");
-    const { org, repo, login } = await makeOrg("off");
+    const { org, repo, login } = await makeOrg("off", false);
     await login("OWNER");
     const fd = form(repo.id);
     fd.delete("createIssue");
