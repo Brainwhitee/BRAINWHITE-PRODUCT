@@ -1,13 +1,21 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { testDb } from "../../../tests/setup";
+import { encrypt } from "@/lib/crypto";
 import { createIssueForTask } from "./issues";
 
 const run = Math.random().toString(36).slice(2, 10);
 const orgIds: string[] = [];
 const fetchMock = vi.fn();
 
-async function makeOrg(tag: string, source = "github") {
-  const org = await testDb.organisation.create({ data: { name: `Org ${tag}`, slug: `iss-${run}-${tag}` } });
+async function makeOrg(tag: string, source = "github", withToken = true) {
+  const org = await testDb.organisation.create({
+    data: {
+      name: `Org ${tag}`,
+      slug: `iss-${run}-${tag}`,
+      // GitHub is connected through the org's stored token (GitHub App/PAT), not process.env.
+      githubTokenEnc: withToken ? encrypt("ghp_test_token") : null,
+    },
+  });
   orgIds.push(org.id);
   const project = await testDb.project.create({ data: { orgId: org.id, name: `proj-${tag}` } });
   const repo = await testDb.repository.create({ data: { orgId: org.id, projectId: project.id, name: `repo-${tag}`, source, location: `acme/${tag}` } });
@@ -18,7 +26,6 @@ async function makeOrg(tag: string, source = "github") {
 beforeEach(() => {
   fetchMock.mockReset();
   vi.stubGlobal("fetch", fetchMock);
-  vi.stubEnv("GITHUB_TOKEN", "ghp_test_token");
 });
 
 afterEach(async () => {
@@ -58,8 +65,7 @@ describe("createIssueForTask", () => {
   });
 
   it("reports GitHub not connected when no token exists, without calling GitHub", async () => {
-    vi.stubEnv("GITHUB_TOKEN", "");
-    const { org, repo } = await makeOrg("nt");
+    const { org, repo } = await makeOrg("nt", "github", false);
     const r = await createIssueForTask(org.id, repo.id, "T", "B");
     expect(r).toMatchObject({ ok: false, reason: "not_connected" });
     expect(!r.ok && r.error).toMatch(/not connected/i);
