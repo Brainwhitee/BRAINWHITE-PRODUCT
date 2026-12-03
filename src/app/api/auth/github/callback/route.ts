@@ -8,6 +8,7 @@ import { appUrl } from "@/lib/config";
 import { clientIpFromRequest } from "@/lib/public-form";
 import { OAUTH_CALLBACK_LIMIT, OAUTH_CALLBACK_WINDOW_MS, rateLimitDb } from "@/lib/rate-limit";
 import { linkVerifiedGithub } from "@/lib/domain/github-link";
+import { oauthErrorCode, safeErrorTag } from "@/lib/log-safe";
 
 interface StatePayload {
   nonce?: string;
@@ -114,7 +115,7 @@ export async function GET(req: NextRequest) {
 
     // Resilient fallback: If GitHub returns redirect_uri_mismatch, retry without redirect_uri
     if (!tokenJson.access_token && (tokenJson.error === "redirect_uri_mismatch" || tokenJson.error === "bad_verification_code")) {
-      console.warn("[github] Token exchange failed with", tokenJson.error, "retrying without redirect_uri...");
+      console.warn("[github] Token exchange failed with", oauthErrorCode(tokenJson), "retrying without redirect_uri...");
       const retryRes = await fetch("https://github.com/login/oauth/access_token", {
         method: "POST",
         headers: {
@@ -135,7 +136,7 @@ export async function GET(req: NextRequest) {
 
     const accessToken = tokenJson.access_token as string | undefined;
     if (!accessToken) {
-      console.error("GitHub token exchange error:", tokenJson);
+      console.error("GitHub token exchange failed:", oauthErrorCode(tokenJson));
       return fail("github_token_failed");
     }
 
@@ -147,7 +148,7 @@ export async function GET(req: NextRequest) {
     };
     const ghRes = await fetch("https://api.github.com/user", { headers: ghHeaders });
     if (!ghRes.ok) {
-      console.error("GitHub API /user fetch failed:", await ghRes.text());
+      console.error("GitHub API /user fetch failed with status", ghRes.status);
       return fail("github_token_failed");
     }
     const gh = await ghRes.json();
@@ -199,7 +200,7 @@ export async function GET(req: NextRequest) {
         email = primary?.email ?? null;
       }
     } catch (e) {
-      console.warn("Could not fetch user emails from GitHub:", e);
+      console.warn("Could not fetch user emails from GitHub:", safeErrorTag(e));
     }
     const emailVerified = email !== null;
     const resolved = await resolveOAuthUser(
@@ -248,7 +249,7 @@ export async function GET(req: NextRequest) {
     res.cookies.delete("auth_redirect");
     return res;
   } catch (err: unknown) {
-    console.error("GitHub OAuth callback unhandled error:", err);
+    console.error("GitHub OAuth callback unhandled error:", safeErrorTag(err));
     return fail("github_token_failed");
   }
 }

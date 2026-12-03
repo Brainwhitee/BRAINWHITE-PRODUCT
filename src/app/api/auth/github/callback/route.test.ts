@@ -80,6 +80,37 @@ afterEach(async () => {
 
 const location = (res: Response) => new URL(res.headers.get("location") as string);
 
+describe("GET /api/auth/github/callback logging", () => {
+  it("does not log the token exchange response body or the /user body", async () => {
+    const me = await makeUser("logtok");
+    await signIn(me.id);
+    const state = linkState(me.id);
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      globalThis.fetch = vi.fn(async () =>
+        Response.json({ error: "bad_verification_code", error_description: "SECRET_DESC", refresh_token: "SECRET_RT" }),
+      ) as typeof fetch;
+      const res = await GET(callback(state, { gh_state: state, gh_mode: "link" }));
+      expect(location(res).searchParams.get("error")).toBe("github_token_failed");
+
+      globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+        if (String(input).includes("login/oauth/access_token")) return Response.json({ access_token: "gho_SECRET" });
+        return new Response("SECRET_PROFILE_BODY", { status: 500 });
+      }) as typeof fetch;
+      const res2 = await GET(callback(state, { gh_state: state, gh_mode: "link" }));
+      expect(location(res2).searchParams.get("error")).toBe("github_token_failed");
+
+      const logged = JSON.stringify([...errSpy.mock.calls, ...warnSpy.mock.calls]);
+      expect(logged).toContain("bad_verification_code");
+      expect(logged).not.toMatch(/SECRET|gho_/);
+    } finally {
+      errSpy.mockRestore();
+      warnSpy.mockRestore();
+    }
+  });
+});
+
 describe("GET /api/auth/github/callback (link mode)", () => {
   it("links the GitHub identity when state matches the cookie and the session user", async () => {
     const me = await makeUser("ok");

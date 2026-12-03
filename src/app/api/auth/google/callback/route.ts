@@ -6,6 +6,7 @@ import { resolveOAuthUser } from "@/lib/domain/auth";
 import { appUrl } from "@/lib/config";
 import { clientIpFromRequest } from "@/lib/public-form";
 import { OAUTH_CALLBACK_LIMIT, OAUTH_CALLBACK_WINDOW_MS, rateLimitDb } from "@/lib/rate-limit";
+import { oauthErrorCode, safeErrorTag } from "@/lib/log-safe";
 
 export async function GET(req: NextRequest) {
   const code = req.nextUrl.searchParams.get("code");
@@ -53,7 +54,7 @@ export async function GET(req: NextRequest) {
     const tokenJson = await tokenRes.json();
     const accessToken = tokenJson.access_token as string | undefined;
     if (!accessToken) {
-      console.error("Google token exchange error:", tokenJson);
+      console.error("Google token exchange failed:", oauthErrorCode(tokenJson));
       return fail("google_token_failed");
     }
 
@@ -102,7 +103,7 @@ export async function GET(req: NextRequest) {
     res.cookies.delete("auth_redirect");
     return res;
   } catch (err: unknown) {
-    console.error("Google OAuth callback exception:", err);
+    console.error("Google OAuth callback exception:", safeErrorTag(err));
     return fail("google_token_failed");
   }
 }
