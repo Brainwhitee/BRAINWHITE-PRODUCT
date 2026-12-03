@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { logServerError } from "@/lib/safe-error";
 import { requestResetTx } from "@/lib/domain/auth";
 import { rateLimitDb } from "@/lib/rate-limit";
 import { headers } from "next/headers";
@@ -44,9 +45,9 @@ export async function POST(req: NextRequest) {
     }
     return NextResponse.json({ success: true });
   } catch (err: unknown) {
-    console.error("Forgot password route error:", err);
+    logServerError("auth/forgot-password", err);
     return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Internal server error" },
+      { error: "Something went wrong. Try again." },
       { status: 500 }
     );
   }
