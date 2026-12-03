@@ -12,6 +12,8 @@ const PUBLIC_EXACT_PATHS = new Set([
   "/signup",
   "/forgot-password",
   "/reset-password",
+  // Authenticated by CRON_SECRET inside the route. Exact match, so /api/cron/tick-x or /api/cron/tick/x stay protected.
+  "/api/cron/tick",
   "/book-demo",
 ]);
 

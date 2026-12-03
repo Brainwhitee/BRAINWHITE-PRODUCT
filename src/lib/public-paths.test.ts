@@ -22,6 +22,8 @@ describe("isPublicPath", () => {
     "/api/book-demo",
     "/api/chat",
     "/api/chat/stream",
+    "/api/cron/tick",
+    "/api/cron/tick/",
   ])("allows %s", (path) => {
     expect(isPublicPath(path)).toBe(true);
   });
@@ -43,6 +45,14 @@ describe("isPublicPath", () => {
     "/api/chat-admin",
     "/api/support-chatbot",
     "/api/book-demos",
+    // the cron route is an exact path, never a prefix
+    "/api/cron",
+    "/api/cron/tick-x",
+    "/api/cron/tick/x",
+    "/api/cron/tickx",
+    "/api/cron/tick/../../organizations",
+    "/api/cron/tick%2F..%2Forganizations",
+    "/api/cron/tick//",
     // dot segments
     "/invite/..",
     "/invite/../",
@@ -95,8 +105,12 @@ describe("middleware public path boundary", () => {
     expect(res.headers.get("location")).toContain("/login?redirect=%2Fdashboard");
   });
 
-  it.each(["/login", "/invite/abc", "/api/auth/login"])("still serves %s without a session", (path) => {
+  it.each(["/login", "/invite/abc", "/api/auth/login", "/api/cron/tick"])("still serves %s without a session", (path) => {
     expect(req(path).status).toBe(200);
+  });
+
+  it.each(["/api/cron/tick/x", "/api/cron/tick-x"])("redirects logged-out requests for cron sibling %s", (path) => {
+    expect(req(path).status).toBe(307);
   });
 
   it("lets a path through with a session cookie", () => {
