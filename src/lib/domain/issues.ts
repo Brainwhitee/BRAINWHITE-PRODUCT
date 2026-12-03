@@ -1,5 +1,6 @@
 import { db } from "../db";
 import { getOrgGithubToken } from "./github-app";
+import { githubRepoPath } from "../github-repo";
 
 export type CreateIssueResult =
   | { ok: true; number: number; url: string }
@@ -13,9 +14,11 @@ export async function createIssueForTask(orgId: string, repoId: string | null, t
   if (repo.source !== "github") return { ok: false, reason: "not_github_repo", error: "GitHub issues can only be created for repositories connected from GitHub." };
   const token = await getOrgGithubToken(orgId);
   if (!token) return { ok: false, reason: "not_connected", error: "GitHub is not connected. Connect GitHub in Settings, or untick the option to create the task without an issue." };
+  const repoPath = githubRepoPath(repo.location);
+  if (!repoPath) return { ok: false, reason: "not_github_repo", error: "The repository location is not valid. Reconnect it using owner/name." };
 
   try {
-    const r = await fetch(`https://api.github.com/repos/${repo.location}/issues`, {
+    const r = await fetch(`https://api.github.com/repos/${repoPath}/issues`, {
       method: "POST",
       headers: { Authorization: `Bearer ${token}`, "User-Agent": "brainwhite", Accept: "application/vnd.github+json" },
       body: JSON.stringify({ title, body, labels: ["onboarding"] }),
@@ -58,8 +61,9 @@ export async function assignIssue(
     login = loginOrIssueNumber as string;
   }
 
-  if (!token) return;
-  await fetch(`https://api.github.com/repos/${repoLocation}/issues/${issueNumber}/assignees`, {
+  const repoPath = githubRepoPath(repoLocation);
+  if (!token || !repoPath || !Number.isSafeInteger(issueNumber) || issueNumber < 1) return;
+  await fetch(`https://api.github.com/repos/${repoPath}/issues/${issueNumber}/assignees`, {
     method: "POST",
     headers: { Authorization: `Bearer ${token}`, "User-Agent": "brainwhite", Accept: "application/vnd.github+json" },
     body: JSON.stringify({ assignees: [login] }),

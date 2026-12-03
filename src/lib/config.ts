@@ -68,7 +68,8 @@ export const isGithubOAuthConfigured = () =>
   Boolean(process.env.GITHUB_CLIENT_ID && process.env.GITHUB_CLIENT_SECRET);
 
 export const CRON_SECRET_MIN_LENGTH = 32;
-// Shared secret for /api/cron/*. Unset or shorter than 32 chars counts as not configured (cron endpoints fail closed).
+// Shared secret for scheduled endpoints (/api/cron/* and /api/jobs/run). Unset or shorter than 32 chars
+// counts as not configured, so those endpoints fail closed.
 export function cronSecret(): string | null {
   const raw = (process.env.CRON_SECRET ?? "").trim();
   return raw.length >= CRON_SECRET_MIN_LENGTH ? raw : null;
