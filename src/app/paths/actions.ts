@@ -10,7 +10,8 @@ import { createAssignment } from "@/lib/domain/assign";
 import { orgMentorOrNull } from "@/lib/domain/org-refs";
 import { newToken, sha256 } from "@/lib/crypto";
 import { sendEmail } from "@/lib/mailer";
-import { ALLOWED_EXT, MAX_UPLOAD_BYTES, saveFile } from "@/lib/storage";
+import { MAX_UPLOAD_BYTES, saveFile } from "@/lib/storage";
+import { ALLOWED_EXT, detectHandoutType, extOf } from "@/lib/file-types";
 import { sectionNote, suggestPath } from "@/lib/domain/path-suggest";
 import { loadSuggestInput } from "@/lib/domain/path-suggest-data";
 import type { FormState } from "../actions";
@@ -185,15 +186,18 @@ export async function uploadHandout(_: FormState, fd: FormData): Promise<FormSta
   const path = await ownPath(me.orgId, String(fd.get("pathId")));
   const file = fd.get("file");
   if (!(file instanceof File) || file.size === 0) return { error: "Choose a file" };
-  const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
+  const ext = extOf(file.name);
   if (!ALLOWED_EXT.has(ext)) return { error: `Allowed types: ${[...ALLOWED_EXT].join(", ")}` };
   if (file.size > MAX_UPLOAD_BYTES) return { error: "File is larger than 25 MB" };
   const bytes = Buffer.from(await file.arrayBuffer());
+  // the stored type comes from the validated extension + magic bytes, never from the client's file.type
+  const type = detectHandoutType(file.name, bytes);
+  if (!type.ok) return { error: type.error };
   const itemId = String(fd.get("itemId") || "") || null;
   if (itemId && !(await db.pathItem.findFirst({ where: { id: itemId, section: { pathId: path.id } } }))) return { error: "Invalid item" };
   await db.handout.create({
     data: {
-      orgId: me.orgId, pathId: path.id, itemId, filename: file.name, mime: file.type || "application/octet-stream",
+      orgId: me.orgId, pathId: path.id, itemId, filename: file.name, mime: type.mime,
       size: file.size, mustRead: fd.get("mustRead") === "on", storageKey: await saveFile(me.orgId, bytes),
       // text is indexed for AI chat; PDF/Office text extraction is a known gap
       extractedText: ext === "txt" || ext === "md" ? bytes.toString("utf8").slice(0, 200_000) : "",
