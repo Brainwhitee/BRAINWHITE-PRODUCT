@@ -2,6 +2,7 @@ import { NextResponse, NextRequest } from "next/server";
 import { encrypt, newToken } from "@/lib/crypto";
 import { appUrl } from "@/lib/config";
 import { getUser } from "@/lib/auth";
+import { safeErrorTag } from "@/lib/log-safe";
 
 export async function GET(req: NextRequest) {
   try {
@@ -61,7 +62,7 @@ export async function GET(req: NextRequest) {
 
     return res;
   } catch (err: unknown) {
-    console.error("GitHub OAuth start error:", err);
+    console.error("GitHub OAuth start error:", safeErrorTag(err));
     const { searchParams } = new URL(req.url);
     const mode = searchParams.get("mode") ?? "login";
     const target = mode === "link" ? "/connect-github" : "/login";
