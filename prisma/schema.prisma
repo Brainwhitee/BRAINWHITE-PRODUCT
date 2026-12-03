@@ -53,6 +53,7 @@ model User {
   slideDecks       SlideDeck[]
   authTokens       AuthToken[]
   oauthAccounts    OAuthAccount[]
+  contributions    Contribution[]
 
   @@index([orgId])
 }
@@ -211,6 +212,7 @@ model Repository {
   modules       Module[]
   files         File[]
   syncRuns      SyncRun[]
+  contributions Contribution[]
 
   @@index([orgId])
 }
@@ -607,4 +609,35 @@ model Job {
   @@index([status, nextAttemptAt])
   @@index([status, leaseExpiresAt])
   @@index([orgId, status, createdAt])
+}
+
+// ---------- OSS contributor mode: contributions (docs/plans/2026-12-02-v2-plan-revised.md section 5) ----------
+
+enum ContributionStatus {
+  EXPLORING
+  SANDBOX_OPENED
+  PR_OPENED
+  MERGED
+  CLOSED
+}
+
+// One contributor working on one upstream issue of a PUBLIC_SHARED repo. prUrl is canonical
+// (https://github.com/{owner}/{name}/pull/{n}); PR state is polled with the contributor's own token.
+model Contribution {
+  id          String             @id @default(cuid())
+  userId      String
+  user        User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  repoId      String
+  repo        Repository         @relation(fields: [repoId], references: [id], onDelete: Cascade)
+  issueNumber Int
+  issueTitle  String
+  status      ContributionStatus @default(EXPLORING)
+  prUrl       String?
+  prNumber    Int?
+  createdAt   DateTime           @default(now())
+  updatedAt   DateTime           @updatedAt
+
+  @@unique([userId, repoId, issueNumber])
+  @@index([status, updatedAt])
+  @@index([repoId])
 }
