@@ -53,6 +53,7 @@ beforeEach(() => {
   process.env.APP_URL = "https://app.example.com";
 });
 afterEach(async () => {
+  vi.unstubAllEnvs();
   for (const [k, v] of Object.entries(savedEnv)) {
     if (v === undefined) delete process.env[k];
     else process.env[k] = v;
@@ -76,6 +77,9 @@ describe("assignPath", () => {
   });
 
   it("returns an invite link for a new email that acceptInvite accepts", async () => {
+    // Pin the scenario to a deployment with GitHub sign-in configured; CI has no credentials.
+    vi.stubEnv("GITHUB_CLIENT_ID", "test-client-id");
+    vi.stubEnv("GITHUB_CLIENT_SECRET", "test-client-secret");
     const org = await makeOrg();
     const manager = await makeUser(org.id, "MANAGER");
     const path = await makePath(org.id, manager.id);
