@@ -1,3 +1,4 @@
+import { Prisma, type PullRequest } from "@prisma/client";
 import { z } from "zod";
 import { db } from "../db";
 import { notify } from "../mailer";
@@ -39,23 +40,28 @@ export const linkPrInput = z.object({
 });
 
 type Caller = { id: string; orgId: string; name: string };
-export type LinkPrResult = { ok: true; number: number; verified: boolean } | { ok: false; error: string };
+export type LinkPrResult = { ok: true; number: number; verified: true } | { ok: false; error: string };
 
 type PrCheck =
   | { kind: "verified"; state: "open" | "closed" | "merged"; title: string; branch: string }
-  | { kind: "unverifiable" }
   | { kind: "rejected"; error: string };
 
+const prNotFound = (repoPath: string, number: number) => `Pull request #${number} was not found in ${repoPath}`;
+
 // Asks GitHub, with the org's own connection, whether the PR exists and was opened by the candidate's linked GitHub
-// account. "unverifiable" means GitHub cannot be asked (org not connected, or the candidate has no linked account).
+// account. A manual link is never saved without both an org GitHub connection and a linked candidate account.
 async function checkPrOnGithub(orgId: string, repoPath: string, number: number, githubUsername: string | null): Promise<PrCheck> {
-  if (!githubUsername) return { kind: "unverifiable" };
+  if (!githubUsername) {
+    return { kind: "rejected", error: "Link your GitHub account before linking a pull request." };
+  }
   const org = await db.organisation.findUnique({ where: { id: orgId }, select: { githubInstallationId: true, githubTokenEnc: true } });
-  if (!org?.githubInstallationId && !org?.githubTokenEnc) return { kind: "unverifiable" };
-  // Only the org's own connection may vouch for a PR. On this base getOrgGithubToken can still fall back to the server
-  // GITHUB_TOKEN (open PR fix/github-app-no-pat-fallback removes that), so a fallback result is not used.
+  if (!org?.githubInstallationId && !org?.githubTokenEnc) {
+    return { kind: "rejected", error: "GitHub is not connected for this organisation. Connect GitHub in Settings, then try again." };
+  }
   const token = await getOrgGithubToken(orgId);
-  if (!token || token === process.env.GITHUB_TOKEN) return { kind: "unverifiable" };
+  if (!token) {
+    return { kind: "rejected", error: "The GitHub connection for this organisation is not working. Reconnect GitHub in Settings, then try again." };
+  }
   const notReachable = { kind: "rejected", error: "Could not check this pull request with GitHub. Try again in a minute." } as const;
   let res: Response;
   try {
@@ -67,7 +73,7 @@ async function checkPrOnGithub(orgId: string, repoPath: string, number: number, 
     console.error("[pr-link] GitHub PR lookup failed", e instanceof Error ? e.name : "unknown error");
     return notReachable;
   }
-  if (res.status === 404) return { kind: "rejected", error: `Pull request #${number} was not found in ${repoPath}` };
+  if (res.status === 404) return { kind: "rejected", error: prNotFound(repoPath, number) };
   if (!res.ok) {
     console.error("[pr-link] GitHub PR lookup returned", res.status);
     return notReachable;
@@ -89,11 +95,9 @@ const prResponse = z.object({
   head: z.object({ ref: z.string() }).nullish(),
 });
 
-// A candidate tells Brainwhite "I opened this PR" when webhooks are not set up.
-// Verified (GitHub confirms the PR exists and its author is the candidate's linked GitHub account): mirrors the webhook,
-// the PR row is attached to the task assignment and an open PR moves the task to IN_REVIEW (or CHANGES_REQUESTED after
-// review rounds). Unverifiable (org GitHub not connected, or no linked GitHub account): the link is stored but the task
-// status does not change; the pull_request webhook confirms it later, and only for the PR's real author.
+// A candidate tells Brainwhite "I opened this PR" when webhooks are not set up. GitHub must confirm the PR exists and
+// that its author is the candidate's linked GitHub account before anything is written. The PR row is attached to the
+// task assignment and an open PR moves the task to IN_REVIEW (or CHANGES_REQUESTED after review rounds).
 // No score is computed: there is no PR content to score yet.
 export async function linkPullRequest(me: Caller, input: unknown): Promise<LinkPrResult> {
   const p = linkPrInput.safeParse(input);
@@ -115,41 +119,50 @@ export async function linkPullRequest(me: Caller, input: unknown): Promise<LinkP
   const user = await db.user.findFirst({ where: { id: me.id, orgId: me.orgId }, select: { githubUsername: true } });
   const check = await checkPrOnGithub(me.orgId, repoPath, pr.number, user?.githubUsername ?? null);
   if (check.kind === "rejected") return { ok: false, error: check.error };
-  const verified = check.kind === "verified";
 
   const existing = await db.pullRequest.findFirst({
-    where: { repoFullName: { equals: repoPath, mode: "insensitive" }, number: pr.number },
+    where: { orgId: me.orgId, repoFullName: { equals: repoPath, mode: "insensitive" }, number: pr.number },
   });
   if (existing) {
     const otherTaskOfMine = existing.authorUserId === me.id && existing.taskAssignmentId && existing.taskAssignmentId !== ta.id;
-    // GitHub's answer outranks an earlier unconfirmed claim by someone else in the org; without it, the first claim stands.
-    const claimedByOther = existing.authorUserId !== null && existing.authorUserId !== me.id;
-    if (existing.orgId !== me.orgId || otherTaskOfMine || (!verified && (claimedByOther || (existing.taskAssignmentId && existing.taskAssignmentId !== ta.id)))) {
-      return { ok: false, error: "This pull request is already linked to another task" };
-    }
+    if (otherTaskOfMine) return { ok: false, error: "This pull request is already linked to another task" };
+    // A verified GitHub author may replace an earlier claim by someone else in this org.
   }
   const isNewLink = !existing || existing.taskAssignmentId !== ta.id;
-  const fromGithub = check.kind === "verified" ? { state: check.state, title: check.title, branch: check.branch } : {};
+  const fromGithub = { state: check.state, title: check.title, branch: check.branch };
 
-  const row = existing
-    ? await db.pullRequest.update({ where: { id: existing.id }, data: { taskAssignmentId: ta.id, authorUserId: me.id, ...fromGithub } })
-    : await db.pullRequest.create({
+  let row: PullRequest;
+  if (existing) {
+    row = await db.pullRequest.update({
+      where: { id: existing.id },
+      data: { taskAssignmentId: ta.id, authorUserId: me.id, ...fromGithub },
+    });
+  } else {
+    try {
+      row = await db.pullRequest.create({
         data: { orgId: me.orgId, repoFullName: repoPath, number: pr.number, authorUserId: me.id, taskAssignmentId: ta.id, title: ta.task.title, branch: "", ...fromGithub },
       });
+    } catch (e) {
+      // Legacy global (repoFullName, number) uniqueness can hide another org's row. Org-scoped uniqueness is a
+      // follow-up migration; until then, do not reveal that row and write nothing.
+      if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") {
+        return { ok: false, error: prNotFound(repoPath, pr.number) };
+      }
+      throw e;
+    }
+  }
 
-  if (verified && row.state === "open") {
+  if (row.state === "open") {
     await setTaskStatus(ta.id, row.reviewRounds > 0 ? "CHANGES_REQUESTED" : "IN_REVIEW", `PR #${row.number} linked by candidate`);
   }
-  await audit(me.orgId, me.id, verified ? "task.pr-linked" : "task.pr-linked-unverified", `${ta.id}:${repoPath}#${pr.number}`);
+  await audit(me.orgId, me.id, "task.pr-linked", `${ta.id}:${repoPath}#${pr.number}`);
   if (ta.assignment.mentorId && isNewLink) {
     const link = `https://github.com/${repoPath}/pull/${pr.number}`;
     await notify(
       ta.assignment.mentorId,
-      verified ? "Pull request ready for review" : "Pull request linked, not yet confirmed",
-      verified
-        ? `${me.name} linked PR #${pr.number} for "${ta.task.title}": ${link}`
-        : `${me.name} linked PR #${pr.number} for "${ta.task.title}". GitHub has not confirmed it yet: ${link}`
+      "Pull request ready for review",
+      `${me.name} linked PR #${pr.number} for "${ta.task.title}": ${link}`
     );
   }
-  return { ok: true, number: pr.number, verified };
+  return { ok: true, number: pr.number, verified: true };
 }

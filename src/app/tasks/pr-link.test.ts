@@ -119,21 +119,28 @@ describe("linkMyPullRequest", () => {
     expect(await testDb.pullRequest.count({ where: { orgId: a.org.id } })).toBe(0);
   });
 
-  it("stores an unconfirmed link without changing the task when GitHub is not connected or no account is linked", async () => {
-    for (const [tag, opts] of [["noconn", { connected: false }], ["nolink", { githubUsername: null }]] as const) {
-      const a = await makeOrg(tag, opts);
-      await loginAs(a.cand.id);
-      const url = `https://github.com/${a.repo.location}/pull/11`;
-      expect(await linkMyPullRequest(undefined, form(a.ta.id, url))).toEqual({ message: "Linked PR #11, waiting for GitHub to confirm." });
-      expect(await testDb.pullRequest.findFirstOrThrow({ where: { orgId: a.org.id } })).toMatchObject({ number: 11, taskAssignmentId: a.ta.id, authorUserId: a.cand.id });
-      expect((await testDb.taskAssignment.findUniqueOrThrow({ where: { id: a.ta.id } })).status).toBe("IN_PROGRESS");
-      expect(await testDb.auditLog.count({ where: { orgId: a.org.id, action: "task.pr-linked-unverified" } })).toBe(1);
-      expect(await testDb.notification.count({ where: { userId: a.mentor.id, title: "Pull request linked, not yet confirmed" } })).toBe(1);
-      // re-link: no second notification
-      await linkMyPullRequest(undefined, form(a.ta.id, url));
-      expect(await testDb.notification.count({ where: { userId: a.mentor.id } })).toBe(1);
-    }
+  it("refuses to link when the org has no GitHub connection, writing nothing", async () => {
+    const a = await makeOrg("noconn", { connected: false });
+    await loginAs(a.cand.id);
+    const url = `https://github.com/${a.repo.location}/pull/11`;
+    expect((await linkMyPullRequest(undefined, form(a.ta.id, url)))?.error).toMatch(/not connected/i);
+    expect(await testDb.pullRequest.count({ where: { orgId: a.org.id } })).toBe(0);
+    expect((await testDb.taskAssignment.findUniqueOrThrow({ where: { id: a.ta.id } })).status).toBe("IN_PROGRESS");
+    expect(await testDb.auditLog.count({ where: { orgId: a.org.id } })).toBe(0);
+    expect(await testDb.notification.count({ where: { userId: a.mentor.id } })).toBe(0);
     // no server-token fallback: GitHub was never called
+    expect(github.calls).toEqual([]);
+  });
+
+  it("refuses to link when the candidate has no linked GitHub username, writing nothing", async () => {
+    const a = await makeOrg("nolink", { githubUsername: null });
+    await loginAs(a.cand.id);
+    const url = `https://github.com/${a.repo.location}/pull/11`;
+    expect((await linkMyPullRequest(undefined, form(a.ta.id, url)))?.error).toMatch(/link your github account/i);
+    expect(await testDb.pullRequest.count({ where: { orgId: a.org.id } })).toBe(0);
+    expect((await testDb.taskAssignment.findUniqueOrThrow({ where: { id: a.ta.id } })).status).toBe("IN_PROGRESS");
+    expect(await testDb.auditLog.count({ where: { orgId: a.org.id } })).toBe(0);
+    expect(await testDb.notification.count({ where: { userId: a.mentor.id } })).toBe(0);
     expect(github.calls).toEqual([]);
   });
 
@@ -194,19 +201,35 @@ describe("linkMyPullRequest", () => {
     expect((await testDb.taskAssignment.findUniqueOrThrow({ where: { id: a.ta.id } })).status).toBe("IN_PROGRESS");
   });
 
-  it("without GitHub confirmation, refuses to take over a PR already claimed by someone else", async () => {
-    const a = await makeOrg("taken", { connected: false });
-    await testDb.pullRequest.create({
-      data: { orgId: a.org.id, repoFullName: a.repo.location, number: 8, authorUserId: a.other.id, title: "theirs" },
+  it("does not reveal a cross-org PR row and returns the same response as a nonexistent PR", async () => {
+    const a = await makeOrg("cross-a");
+    const b = await makeOrg("cross-b");
+    const number = 8;
+    const bRow = await testDb.pullRequest.create({
+      data: { orgId: b.org.id, repoFullName: a.repo.location, number, authorUserId: b.cand.id, taskAssignmentId: b.ta.id, title: "theirs" },
     });
     await loginAs(a.cand.id);
-    expect(await linkMyPullRequest(undefined, form(a.ta.id, `https://github.com/${a.repo.location}/pull/8`))).toEqual({
-      error: "This pull request is already linked to another task",
+    const url = `https://github.com/${a.repo.location}/pull/${number}`;
+
+    const crossOrg = await linkMyPullRequest(undefined, form(a.ta.id, url));
+    expect(crossOrg).toEqual({ error: `Pull request #${number} was not found in ${a.repo.location}` });
+    expect(await testDb.pullRequest.count({ where: { orgId: a.org.id } })).toBe(0);
+    expect(await testDb.pullRequest.findUniqueOrThrow({ where: { id: bRow.id } })).toMatchObject({
+      orgId: b.org.id, authorUserId: b.cand.id, taskAssignmentId: b.ta.id, title: "theirs",
     });
+    expect((await testDb.taskAssignment.findUniqueOrThrow({ where: { id: a.ta.id } })).status).toBe("IN_PROGRESS");
+    expect(await testDb.auditLog.count({ where: { orgId: a.org.id } })).toBe(0);
+    expect(await testDb.notification.count({ where: { userId: a.mentor.id } })).toBe(0);
+
+    // The same PR number with no row anywhere and a GitHub 404 is the control response.
+    await testDb.pullRequest.delete({ where: { id: bRow.id } });
+    github.status = 404;
+    const missing = await linkMyPullRequest(undefined, form(a.ta.id, url));
+    expect(missing).toEqual(crossOrg);
   });
 });
 
-describe("pull_request webhook after an unconfirmed link", () => {
+describe("pull_request webhook tenant scoping", () => {
   const event = (repo: string, number: number, login: string) => ({
     repository: { full_name: repo },
     pull_request: { number, user: { login }, title: "Work", body: "", state: "open", merged: false, head: { ref: "x" } },
@@ -214,24 +237,65 @@ describe("pull_request webhook after an unconfirmed link", () => {
     action: "opened",
   });
 
-  it("confirms the claim when GitHub's author is the claimant", async () => {
-    const a = await makeOrg("hookok", { connected: false });
-    await loginAs(a.cand.id);
-    await linkMyPullRequest(undefined, form(a.ta.id, `https://github.com/${a.repo.location}/pull/21`));
+  it("updates an org-scoped PR row and moves its task to IN_REVIEW", async () => {
+    const a = await makeOrg("hookok");
+    await testDb.pullRequest.create({
+      data: { orgId: a.org.id, repoFullName: a.repo.location, number: 21, authorUserId: a.cand.id, taskAssignmentId: a.ta.id, title: "claimed" },
+    });
     await processGithubEvent(a.org.id, "pull_request", event(a.repo.location, 21, "cand-gh"));
+    expect(await testDb.pullRequest.findFirstOrThrow({ where: { orgId: a.org.id, number: 21 } })).toMatchObject({
+      authorUserId: a.cand.id, taskAssignmentId: a.ta.id, title: "Work",
+    });
     expect((await testDb.taskAssignment.findUniqueOrThrow({ where: { id: a.ta.id } })).status).toBe("IN_REVIEW");
   });
 
-  it("leaves the existing row's author and task link unchanged when GitHub reports a different author", async () => {
-    const a = await makeOrg("hookbad", { connected: false });
-    await testDb.user.update({ where: { id: a.other.id }, data: { githubUsername: "other-gh" } });
-    await loginAs(a.cand.id);
-    await linkMyPullRequest(undefined, form(a.ta.id, `https://github.com/${a.repo.location}/pull/22`));
-    await processGithubEvent(a.org.id, "pull_request", event(a.repo.location, 22, "other-gh"));
-    // Reconciliation is deferred until PullRequest uniqueness is org-scoped: the webhook must not
-    // rewrite authorUserId/taskAssignmentId on the global (repoFullName, number) key.
-    expect(await testDb.pullRequest.findFirstOrThrow({ where: { orgId: a.org.id, number: 22 } })).toMatchObject({ authorUserId: a.cand.id, taskAssignmentId: a.ta.id });
-    expect((await testDb.taskAssignment.findUniqueOrThrow({ where: { id: a.ta.id } })).status).toBe("IN_REVIEW");
+  it("does not read or modify another org's PR row with the same repoFullName and number", async () => {
+    const a = await makeOrg("hook-a");
+    const b = await makeOrg("hook-b");
+    const number = 22;
+    const bRow = await testDb.pullRequest.create({
+      data: {
+        orgId: b.org.id, repoFullName: a.repo.location, number, authorUserId: b.cand.id, taskAssignmentId: b.ta.id,
+        title: "B title", body: "B body", reviewRounds: 2, ciStatus: "success",
+      },
+    });
+
+    const result = await processGithubEvent(a.org.id, "pull_request", event(a.repo.location, number, "cand-gh"));
+    expect(result).toBe("ignored: pull request already tracked");
+    expect(await testDb.pullRequest.findUniqueOrThrow({ where: { id: bRow.id } })).toMatchObject({
+      orgId: b.org.id, repoFullName: a.repo.location, number, authorUserId: b.cand.id, taskAssignmentId: b.ta.id,
+      title: "B title", body: "B body", reviewRounds: 2, ciStatus: "success",
+    });
+    expect(await testDb.pullRequest.count({ where: { orgId: a.org.id } })).toBe(0);
+    expect((await testDb.taskAssignment.findUniqueOrThrow({ where: { id: a.ta.id } })).status).toBe("IN_PROGRESS");
+    expect((await testDb.taskAssignment.findUniqueOrThrow({ where: { id: b.ta.id } })).status).toBe("IN_PROGRESS");
+  });
+
+  it("does not touch another org's PR row for review or check_run events", async () => {
+    const a = await makeOrg("hook-review-a");
+    const b = await makeOrg("hook-review-b");
+    const number = 23;
+    const bRow = await testDb.pullRequest.create({
+      data: {
+        orgId: b.org.id, repoFullName: a.repo.location, number, authorUserId: b.cand.id, taskAssignmentId: b.ta.id,
+        title: "B title", reviewRounds: 0, ciStatus: "pending",
+      },
+    });
+
+    await processGithubEvent(a.org.id, "pull_request_review", {
+      repository: { full_name: a.repo.location },
+      pull_request: { number },
+      review: { user: { login: "cand-gh" }, state: "changes_requested" },
+    });
+    await processGithubEvent(a.org.id, "check_run", {
+      repository: { full_name: a.repo.location },
+      check_run: { pull_requests: [{ number }], conclusion: "success" },
+    });
+
+    expect(await testDb.pullRequest.findUniqueOrThrow({ where: { id: bRow.id } })).toMatchObject({
+      reviewRounds: 0, ciStatus: "pending", taskAssignmentId: b.ta.id, authorUserId: b.cand.id,
+    });
+    expect((await testDb.taskAssignment.findUniqueOrThrow({ where: { id: b.ta.id } })).status).toBe("IN_PROGRESS");
   });
 });
 describe("pr-link helpers", () => {
