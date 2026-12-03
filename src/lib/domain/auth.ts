@@ -148,14 +148,14 @@ export async function requestPasswordReset(
       expiresAt: new Date(Date.now() + PASSWORD_RESET_TTL_MS),
     },
   });
-  await sendEmail(
+  const { sent } = await sendEmail(
     user.orgId,
     normalized,
     "Reset your Brainwhite password",
     resetEmailHtml(emailLink("/reset-password", token)),
     { html: true, client }
   );
-  return { ok: true, data: { sent: true } };
+  return { ok: true, data: { sent } };
 }
 
 export async function resetPasswordWithToken(
@@ -210,14 +210,14 @@ export async function issueEmailVerification(
       expiresAt: new Date(Date.now() + EMAIL_VERIFICATION_TTL_MS),
     },
   });
-  await sendEmail(
+  const { sent } = await sendEmail(
     user.orgId,
     user.email,
     "Verify your Brainwhite email",
     verificationEmailHtml(emailLink("/verify-email", token)),
     { html: true, client }
   );
-  return true;
+  return sent;
 }
 
 export async function verifyEmailWithToken(
