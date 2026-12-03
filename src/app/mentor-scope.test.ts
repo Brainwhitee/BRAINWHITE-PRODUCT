@@ -60,6 +60,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
+  vi.unstubAllEnvs();
   await testDb.session.deleteMany({ where: { user: { orgId: { in: orgIds } } } });
   await testDb.organisation.deleteMany({ where: { id: { in: orgIds.splice(0) } } });
 });
@@ -155,6 +156,8 @@ describe("acceptInvite is all-or-nothing", () => {
   }
 
   it("creates user, accepts the invitation and assigns the path", async () => {
+    vi.stubEnv("GITHUB_CLIENT_ID", "test-client-id");
+    vi.stubEnv("GITHUB_CLIENT_SECRET", "test-client-secret");
     const a = await makeOrg("a");
     const email = `ok-${run}@example.test`;
     const { token, inv } = await invite(a, a.path.id, email);
