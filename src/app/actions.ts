@@ -15,6 +15,7 @@ import { notify, sendEmail } from "@/lib/mailer";
 import { rateLimitDb } from "@/lib/rate-limit";
 import { syncRepository } from "@/lib/analyser/pipeline";
 import { createAssignment } from "@/lib/domain/assign";
+import { rotateInviteToken } from "@/lib/domain/invitations";
 import {
   issueEmailVerification,
   signupTx,
@@ -169,6 +170,18 @@ export async function resendInvite(fd: FormData) {
   await issueInvite(db, me.orgId, me.org.name, me.id, me.name, inv.email, inv.role);
   await audit(me.orgId, me.id, "invite.resent", inv.email);
   revalidatePath("/team");
+}
+
+// "Copy link": raw tokens are never stored, so this rotates the token and returns a fresh link once.
+export async function regenerateInviteLink(invitationId: string): Promise<{ link?: string; error?: string }> {
+  const me = await requirePermission("members:invite");
+  const id = z.string().min(1).max(64).safeParse(invitationId);
+  if (!id.success) return { error: "Invalid invitation." };
+  const token = await rotateInviteToken(me.orgId, id.data);
+  if (!token) return { error: "This invitation is no longer pending." };
+  await audit(me.orgId, me.id, "invite.link-copied", id.data);
+  revalidatePath("/team");
+  return { link: `${appUrl()}/invite/${token}` };
 }
 
 export async function acceptInvite(token: string, _: FormState, fd: FormData): Promise<FormState> {
