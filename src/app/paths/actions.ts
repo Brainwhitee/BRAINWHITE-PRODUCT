@@ -232,7 +232,7 @@ export async function assignPath(_: FormState, fd: FormData): Promise<FormState>
     const token = newToken();
     await db.invitation.create({
       data: {
-        orgId: me.orgId, email, role: "CANDIDATE", invitedBy: me.id, pathId: path.id, startDate,
+        orgId: me.orgId, email, role: "CANDIDATE", invitedBy: me.id, pathId: path.id, startDate, mentorId,
         tokenHash: sha256(token), expiresAt: new Date(Date.now() + 7 * 86400_000),
       },
     });

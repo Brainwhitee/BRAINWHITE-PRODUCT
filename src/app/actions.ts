@@ -15,6 +15,7 @@ import { notify, sendEmail } from "@/lib/mailer";
 import { rateLimitDb } from "@/lib/rate-limit";
 import { syncRepository } from "@/lib/analyser/pipeline";
 import { createAssignment } from "@/lib/domain/assign";
+import { orgMentorOrNull } from "@/lib/domain/org-refs";
 import {
   issueEmailVerification,
   signupTx,
@@ -198,12 +199,15 @@ export async function acceptInvite(token: string, _: FormState, fd: FormData): P
 
   if (inv.pathId) {
     const inviter = await db.user.findUnique({ where: { id: inv.invitedBy } });
+    // The mentor was validated when the invite was sent; re-check so a mentor who was deactivated,
+    // demoted or moved since then is dropped instead of making the assignment fail.
+    const mentor = await orgMentorOrNull(inv.orgId, inv.mentorId);
     await createAssignment({
       orgId: inv.orgId,
       userId: user.id,
       pathId: inv.pathId,
       startDate: inv.startDate ?? new Date(),
-      mentorId: null,
+      mentorId: mentor?.id ?? null,
       assignerName: inviter?.name ?? "Your manager",
     });
   }
