@@ -232,7 +232,7 @@ export async function assignPath(_: FormState, fd: FormData): Promise<FormState>
   if (user) {
     await createAssignment({ orgId: me.orgId, userId: user.id, pathId: path.id, startDate, mentorId, assignerName: me.name, message });
   } else {
-    if (await db.user.findUnique({ where: { email } })) return { error: "That email belongs to another organisation" };
+    if (await db.user.findUnique({ where: { email } })) return { error: "We could not assign this path to that email address. Use a different address or contact support." };
     const token = newToken();
     await db.invitation.create({
       data: {

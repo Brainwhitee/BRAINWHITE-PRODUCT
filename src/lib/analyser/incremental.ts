@@ -18,6 +18,7 @@ import { buildSymbolEdges, withSymbolIds, type FileFacts, type SymbolWithId } fr
 import { heuristicChunk } from "./summarise";
 import { isConfigFile, planSync, type ChangeSet } from "./sync-plan";
 import { fetchWithRetry, rateLimitHint } from "../github-fetch";
+import { githubRepoPath } from "../github-repo";
 import { SYNC_ERROR_TEXT, describeErrorForLog } from "./sync-error";
 
 export type FetchFile = (path: string) => Promise<string | null>;
@@ -36,10 +37,12 @@ function defaultFetch(repo: RepoRow, ref: string, token: string | null): FetchFi
       return fs.readFile(abs, "utf8").catch(() => null);
     };
   }
+  const repoPath = githubRepoPath(repo.location);
+  if (!repoPath) throw new Error("GitHub source must look like owner/name");
   const headers: Record<string, string> = { Accept: "application/vnd.github.raw", "User-Agent": "brainwhite" };
   if (token) headers.Authorization = `Bearer ${token}`;
   return async (p) => {
-    const url = `${process.env.GITHUB_API_BASE ?? "https://api.github.com"}/repos/${repo.location}/contents/${p.split("/").map(encodeURIComponent).join("/")}?ref=${encodeURIComponent(ref)}`;
+    const url = `${process.env.GITHUB_API_BASE ?? "https://api.github.com"}/repos/${repoPath}/contents/${p.split("/").map(encodeURIComponent).join("/")}?ref=${encodeURIComponent(ref)}`;
     const r = await fetchWithRetry(url, { headers });
     if (r.status === 404) return null;
     if (!r.ok) throw new Error(rateLimitHint(r) ?? `GitHub fetch failed for ${p} (${r.status})`);

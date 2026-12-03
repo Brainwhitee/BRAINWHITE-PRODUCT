@@ -14,6 +14,8 @@ const PUBLIC_EXACT_PATHS = new Set([
   "/reset-password",
   // Authenticated by CRON_SECRET inside the route. Exact match, so /api/cron/tick-x or /api/cron/tick/x stay protected.
   "/api/cron/tick",
+  // The durable job runner is public for the same reason and with the same exact-path boundary.
+  "/api/jobs/run",
   "/book-demo",
 ]);
 
