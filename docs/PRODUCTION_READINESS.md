@@ -33,11 +33,13 @@ Agents: read this before every task and update it when you change anything below
 | DEMO_REQUEST_TO | yes (for /book-demo) | any mailbox you own, e.g. your founders' shared inbox | /book-demo returns 503 "not configured"; no email is sent |
 
 ### Scheduled jobs (cron)
-- Production runs reminders and reports through `GET|POST /api/cron/tick` (vercel.json, every 15 minutes). The
-  in-process `setInterval` in src/instrumentation-node.ts runs only when NODE_ENV is not `production`.
-- Vercel Hobby only allows daily crons, so a 15-minute schedule needs the Pro plan. On Hobby, deploys with this
-  vercel.json are rejected; use an external scheduler instead (any service that sends
-  `POST https://<APP_URL>/api/cron/tick` with `Authorization: Bearer <CRON_SECRET>` every 15 minutes) and remove the `crons` entry.
+- Production runs reminders and reports through `GET|POST /api/cron/tick`. vercel.json schedules it once a day
+  (06:00 UTC), because Vercel Hobby rejects any deploy whose crons run more often than daily. The in-process
+  `setInterval` in src/instrumentation-node.ts runs only when NODE_ENV is not `production`.
+- With the daily schedule, 24h reminders and overdue alerts can be up to a day late. For a 15-minute cadence either
+  move to Vercel Pro and set the schedule back to `*/15 * * * *`, or keep the daily entry and add an external
+  scheduler that sends `POST https://<APP_URL>/api/cron/tick` with `Authorization: Bearer <CRON_SECRET>` every
+  15 minutes.
 - Concurrent ticks: reminder flags are claimed atomically, so overlapping ticks do not double-send reminders.
   Overdue alerts (in-app notifications only) and weekly/final reports have no claim, so two ticks running at the
   same moment can duplicate them, and a duplicate report also sends a duplicate email. Sequential ticks are safe.
