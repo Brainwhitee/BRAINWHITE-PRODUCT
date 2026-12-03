@@ -22,3 +22,15 @@ export async function orgRepoOrNull(orgId: string, id: string | null | undefined
   if (!id) return null;
   return client.repository.findFirst({ where: { id, orgId }, select: { id: true, name: true } });
 }
+
+// Active users of this organisation among the given ids (null/empty/duplicate ids ignored). Used to pick
+// notification and email recipients, so a legacy id that points at another organisation's user, or at a
+// deactivated user, never receives this organisation's data. One query for any number of ids.
+export async function orgRecipients(orgId: string, ids: Array<string | null | undefined>, client: DbClient = db) {
+  const unique = [...new Set(ids.filter((id): id is string => Boolean(id)))];
+  if (unique.length === 0) return [];
+  return client.user.findMany({
+    where: { id: { in: unique }, orgId, status: "ACTIVE" },
+    select: { id: true, name: true, email: true },
+  });
+}

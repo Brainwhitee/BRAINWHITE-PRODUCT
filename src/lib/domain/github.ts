@@ -2,6 +2,7 @@ import { db } from "../db";
 import { notify } from "../mailer";
 import { scorePr } from "./score";
 import { getOrgGithubToken } from "./github-app";
+import { githubRepoPath } from "../github-repo";
 
 type Json = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 
@@ -55,6 +56,8 @@ async function findTaskAssignment(orgId: string, userId: string, text: string, b
 }
 
 async function enrichFromGithub(orgId: string, repoFull: string, number: number) {
+  const repoPath = githubRepoPath(repoFull);
+  if (!repoPath || !Number.isSafeInteger(number) || number < 1) return null;
   const token = await getOrgGithubToken(orgId);
   const h: Record<string, string> = { "User-Agent": "brainwhite", Accept: "application/vnd.github+json" };
   if (token) {
@@ -62,8 +65,8 @@ async function enrichFromGithub(orgId: string, repoFull: string, number: number)
   }
   try {
     const [files, commits] = await Promise.all([
-      fetch(`https://api.github.com/repos/${repoFull}/pulls/${number}/files?per_page=100`, { headers: h }).then((r) => r.json()),
-      fetch(`https://api.github.com/repos/${repoFull}/pulls/${number}/commits?per_page=100`, { headers: h }).then((r) => r.json()),
+      fetch(`https://api.github.com/repos/${repoPath}/pulls/${number}/files?per_page=100`, { headers: h }).then((r) => r.json()),
+      fetch(`https://api.github.com/repos/${repoPath}/pulls/${number}/commits?per_page=100`, { headers: h }).then((r) => r.json()),
     ]);
     return {
       files: Array.isArray(files) ? files.map((f: Json) => f.filename as string) : [],
