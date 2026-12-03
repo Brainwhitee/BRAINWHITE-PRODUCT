@@ -15,6 +15,7 @@ import { notify, sendEmail } from "@/lib/mailer";
 import { rateLimitDb } from "@/lib/rate-limit";
 import { syncRepository } from "@/lib/analyser/pipeline";
 import { createAssignment } from "@/lib/domain/assign";
+import { candidateLandingPath } from "@/lib/domain/github-gate";
 import { parseGithubRepo } from "@/lib/github-repo";
 import { rotateInviteToken } from "@/lib/domain/invitations";
 import {
@@ -239,7 +240,7 @@ export async function acceptInvite(token: string, _: FormState, fd: FormData): P
   await audit(inv.orgId, user.id, "invite.accepted", inv.email);
   await notify(inv.invitedBy, "Invite accepted", `${name} (${inv.email}) joined.`);
   await createSession(user.id);
-  redirect(inv.role === "CANDIDATE" ? "/connect-github" : "/dashboard");
+  redirect(inv.role === "CANDIDATE" ? candidateLandingPath() : "/dashboard");
 }
 
 // ---------- Members ----------
