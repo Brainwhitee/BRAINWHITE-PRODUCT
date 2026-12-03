@@ -4,9 +4,11 @@ import path from "path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { testDb } from "tests/setup";
 import { newToken, sha256 } from "@/lib/crypto";
-import { requestRepoSync, REPO_SYNC_JOB } from "@/lib/domain/repo-sync";
-import { registerJobHandlers } from "@/lib/jobs/handlers/repo-sync";
-import { runDueJobs } from "@/lib/jobs/runner";
+import { failStaleSyncRuns, requestRepoSync, REPO_SYNC_JOB } from "@/lib/domain/repo-sync";
+import { claimNextJob, saveJobPayload } from "@/lib/domain/jobs";
+import { claimRepo } from "@/lib/analyser/pipeline";
+import { registerJobHandlers, repoSyncHandler, SYNC_RUN_ERROR_TEXT } from "@/lib/jobs/handlers/repo-sync";
+import { LeaseLostError, runDueJobs } from "@/lib/jobs/runner";
 
 let sessionToken: string | undefined;
 vi.mock("next/headers", () => ({
@@ -172,12 +174,50 @@ describe("repo.sync handler", () => {
     let [job] = await jobsOf(org.id);
     expect(job).toMatchObject({ status: "QUEUED", attempts: 1, lastError: "The job failed unexpectedly." });
     expect(job.nextAttemptAt.getTime()).toBeGreaterThan(Date.now());
-    expect((await testDb.repository.findUniqueOrThrow({ where: { id: repo.id } })).syncStatus).toBe("FAILED");
+    // Not the last attempt: the import run stays open and the retry resumes it.
+    expect((await testDb.repository.findUniqueOrThrow({ where: { id: repo.id } })).syncStatus).toBe("RUNNING");
 
     expect(await runJobs()).toMatchObject({ claimed: 1, succeeded: 1 });
     [job] = await jobsOf(org.id);
     expect(job).toMatchObject({ status: "SUCCEEDED", attempts: 2 });
-    expect((await testDb.repository.findUniqueOrThrow({ where: { id: repo.id } })).syncStatus).toBe("HEALTHY");
+    const after = await testDb.repository.findUniqueOrThrow({ where: { id: repo.id }, include: { syncRuns: true } });
+    expect(after.syncStatus).toBe("HEALTHY");
+    expect(after.syncRuns.map((r) => r.status)).toEqual(["SUCCESS"]);
+  });
+
+  it("closes the run as FAILED when the last attempt fails", async () => {
+    const { org, repo } = await makeOrg("OWNER");
+    loadSource.mockRejectedValue(new Error("GitHub download failed (404). Check owner/name, branch and access permissions."));
+    await requestRepoSync(testDb, { orgId: org.id, repoId: repo.id });
+    for (let i = 0; i < 3; i++) {
+      await testDb.job.updateMany({ where: { orgId: org.id }, data: { nextAttemptAt: new Date(Date.now() - 60_000) } });
+      await runJobs();
+    }
+    expect((await jobsOf(org.id))[0]).toMatchObject({ status: "FAILED", attempts: 3 });
+    const after = await testDb.repository.findUniqueOrThrow({ where: { id: repo.id }, include: { syncRuns: true } });
+    expect(after.syncStatus).toBe("FAILED");
+    expect(after.syncRuns).toMatchObject([{ status: "FAILED", error: SYNC_RUN_ERROR_TEXT.download }]);
+  });
+
+  it("stores fixed text, never the exception message, when the last attempt fails, and logs only the error name", async () => {
+    const { org, repo } = await makeOrg("OWNER");
+    const secret = "connect ECONNREFUSED postgres://admin:hunter2@10.0.0.5:5432/prod at /var/task/src/x.ts";
+    loadSource.mockRejectedValue(Object.assign(new TypeError(secret), { code: "E_SECRET" }));
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await requestRepoSync(testDb, { orgId: org.id, repoId: repo.id });
+      for (let i = 0; i < 3; i++) {
+        await testDb.job.updateMany({ where: { orgId: org.id }, data: { nextAttemptAt: new Date(Date.now() - 60_000) } });
+        await runJobs();
+      }
+      const [run] = await testDb.syncRun.findMany({ where: { repoId: repo.id } });
+      expect(run).toMatchObject({ status: "FAILED", error: SYNC_RUN_ERROR_TEXT.unknown });
+      const handlerLogs = logged.mock.calls.filter((args) => args[0] === "[repo-sync] import step failed");
+      expect(handlerLogs.length).toBe(3);
+      for (const args of handlerLogs) expect(args).toEqual(["[repo-sync] import step failed", "TypeError (E_SECRET)"]);
+    } finally {
+      logged.mockRestore();
+    }
   });
 
   it("does not start a second sync while a recent run is RUNNING and retries later", async () => {
@@ -188,5 +228,99 @@ describe("repo.sync handler", () => {
     expect(await runJobs()).toMatchObject({ claimed: 1, failed: 1 });
     expect((await jobsOf(org.id))[0].status).toBe("QUEUED");
     expect(loadSource).not.toHaveBeenCalled();
+  });
+});
+
+describe("repo.sync as a resumable chunked import", () => {
+  // A runner budget under the handler's 30 s step reserve leaves time for exactly one import step per claim.
+  const oneStep = async () => {
+    await makeDue();
+    return runDueJobs({ budgetMs: 20_000, maxJobs: 1, types: [REPO_SYNC_JOB] });
+  };
+  const state = async (orgId: string, repoId: string) => ({
+    job: (await jobsOf(orgId))[0],
+    repo: await testDb.repository.findUniqueOrThrow({ where: { id: repoId }, include: { syncRuns: true, files: true } }),
+  });
+
+  it("finishes over several claims, keeping one RUNNING run and the checkpoint in the job between them", async () => {
+    const { org, repo } = await makeOrg("OWNER");
+    await requestRepoSync(testDb, { orgId: org.id, repoId: repo.id });
+    const phases: string[] = [];
+    for (let i = 0; i < 20; i++) {
+      const res = await oneStep();
+      const s = await state(org.id, repo.id);
+      if (s.job.status === "SUCCEEDED") break;
+      expect(res).toMatchObject({ claimed: 1, continued: 1 });
+      expect(s.job.status).toBe("QUEUED");
+      phases.push((JSON.parse(s.job.payload) as { import: { phase: string } }).import.phase);
+      expect(s.repo.syncStatus).toBe("RUNNING");
+      expect(s.repo.syncRuns.map((r) => r.status)).toEqual(["RUNNING"]);
+      expect(await requestRepoSync(testDb, { orgId: org.id, repoId: repo.id })).toMatchObject({ created: false }); // a click joins the import
+    }
+    expect(phases).toEqual(["graph", "index", "finish"]); // checkpoint after each claim: files, graph step, index batch
+    const s = await state(org.id, repo.id);
+    expect(s.job).toMatchObject({ status: "SUCCEEDED", attempts: 4, maxAttempts: 3 + 3, progress: "Sync finished" });
+    expect(s.repo.syncStatus).toBe("HEALTHY");
+    expect(s.repo.syncRuns).toMatchObject([{ status: "SUCCESS", sha: "abc123", filesParsed: 1 }]);
+    expect(s.repo.files.map((f) => f.path)).toEqual(["index.ts"]);
+    expect(loadSource).toHaveBeenCalledTimes(1); // later steps read the stored contents, not a new download
+  });
+
+  it("lets only one of two concurrent jobs of a repository import it", async () => {
+    const { org, repo } = await makeOrg("OWNER");
+    for (const k of ["a", "b"]) {
+      await testDb.job.create({ data: { orgId: org.id, type: REPO_SYNC_JOB, idempotencyKey: `${REPO_SYNC_JOB}:${repo.id}:${k}`, maxAttempts: 3, payload: JSON.stringify({ repositoryId: repo.id }), nextAttemptAt: new Date(Date.now() - 60_000) } });
+    }
+    await Promise.all([runJobs(), runJobs()]);
+    const jobs = await jobsOf(org.id);
+    expect(jobs.map((j) => j.status).sort()).toEqual(expect.arrayContaining(["SUCCEEDED"]));
+    for (const j of jobs) expect(["SUCCEEDED", "QUEUED"]).toContain(j.status); // the loser was a no-op or waits to retry
+    expect(jobs.filter((j) => JSON.parse(j.payload).import)).toHaveLength(1);
+    const after = await testDb.repository.findUniqueOrThrow({ where: { id: repo.id }, include: { syncRuns: true, files: true } });
+    expect(after.syncRuns.map((r) => r.status)).toEqual(["SUCCESS"]);
+    expect(after.files).toHaveLength(1);
+  });
+
+  it("writes nothing from a stale execution after its job was taken over", async () => {
+    const { org, repo } = await makeOrg("OWNER");
+    await requestRepoSync(testDb, { orgId: org.id, repoId: repo.id });
+    await oneStep(); // the import is open and checkpointed
+    await makeDue();
+    const stale = (await claimNextJob(testDb, { owner: "stale-runner", leaseMs: 1, types: [REPO_SYNC_JOB] }))!;
+    await new Promise((r) => setTimeout(r, 20)); // its lease expires; the next runner takes the job over
+    expect(await oneStep()).toMatchObject({ claimed: 1, continued: 1 }); // the new owner moves the import on
+    const before = await state(org.id, repo.id);
+    expect(before.repo.syncRuns.map((r) => r.status)).toEqual(["RUNNING"]);
+
+    const ctx = {
+      heartbeat: async () => {},
+      deadline: Date.now() + 60_000,
+      checkpoint: async (tx: Parameters<typeof saveJobPayload>[0], payload: unknown) => {
+        if (!(await saveJobPayload(tx, { id: stale.id, owner: "stale-runner", attempts: stale.attempts, payload }))) throw new LeaseLostError();
+      },
+    };
+    await expect(repoSyncHandler(stale, ctx)).rejects.toBeInstanceOf(LeaseLostError);
+    const after = await state(org.id, repo.id);
+    expect(after.job).toEqual(before.job);
+    expect(after.repo).toEqual(before.repo);
+  });
+
+  it("keeps an import a live job owns out of stale-run recovery and the incremental sync lock", async () => {
+    const { org, repo } = await makeOrg("OWNER");
+    await requestRepoSync(testDb, { orgId: org.id, repoId: repo.id });
+    await oneStep();
+    const old = new Date(Date.now() - 3600_000);
+    const owned = (await testDb.syncRun.findFirstOrThrow({ where: { repoId: repo.id } })).id;
+    await testDb.syncRun.update({ where: { id: owned }, data: { startedAt: old } });
+    const other = await makeOrg("OWNER");
+    await testDb.repository.update({ where: { id: other.repo.id }, data: { syncStatus: "RUNNING" } });
+    const orphan = await testDb.syncRun.create({ data: { repoId: other.repo.id, startedAt: old } });
+
+    expect(await claimRepo(repo.id)).toBe(false);
+    await failStaleSyncRuns(testDb, new Date(Date.now() - 30 * 60_000));
+    expect((await testDb.syncRun.findUniqueOrThrow({ where: { id: owned } })).status).toBe("RUNNING");
+    expect((await testDb.repository.findUniqueOrThrow({ where: { id: repo.id } })).syncStatus).toBe("RUNNING");
+    expect((await testDb.syncRun.findUniqueOrThrow({ where: { id: orphan.id } })).status).toBe("FAILED");
+    expect((await testDb.repository.findUniqueOrThrow({ where: { id: other.repo.id } })).syncStatus).toBe("FAILED");
   });
 });

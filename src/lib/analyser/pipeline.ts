@@ -11,6 +11,7 @@ import { assignModules, type FileGraph } from "./cluster";
 import { createResolver, emptyImportStats } from "./resolve-ts";
 import { buildSymbolEdges, withSymbolIds, CALL_EDGE_LANGS, type FileFacts, type SymbolWithId } from "./edges";
 import { SYNC_TAKEOVER_MS } from "./constants";
+import { activeImportRunIds } from "../domain/repo-sync";
 import { buildChunks } from "./chunk";
 import {
   heuristicChunk,
@@ -36,8 +37,10 @@ async function pool<T>(items: T[], n: number, fn: (x: T) => Promise<void>) {
 }
 
 // Claim a repository for the INCREMENTAL sync (incremental.ts): refuses while another sync is running, unless that run is older than
-// SYNC_TAKEOVER_MS (a stalled run). The full sync below deliberately takes no lock, so "Restart Sync" always works.
+// SYNC_TAKEOVER_MS (a stalled run), and while a chunked full import owned by a repo.sync job is in progress (it outlives
+// SYNC_TAKEOVER_MS by design). The full sync below deliberately takes no lock, so "Restart Sync" always works.
 export async function claimRepo(repoId: string): Promise<boolean> {
+  if ((await activeImportRunIds(db, { repoId })).length) return false;
   const claimed = await db.repository.updateMany({
     where: {
       id: repoId,

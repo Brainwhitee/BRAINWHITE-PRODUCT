@@ -80,3 +80,10 @@ export function cronSecret(): string | null {
   return raw.length >= CRON_SECRET_MIN_LENGTH ? raw : null;
 }
 export const isCronConfigured = () => cronSecret() !== null;
+
+// How long one invocation of the chunked full import (repo.sync job) works before it checkpoints and re-queues itself.
+// The job runner's own deadline still applies. Unset or out of range (1 s to 15 min): 200 s.
+export function syncChunkBudgetMs(): number {
+  const n = Number((process.env.SYNC_CHUNK_BUDGET_MS ?? "").trim());
+  return Number.isInteger(n) && n >= 1000 && n <= 900_000 ? n : 200_000;
+}

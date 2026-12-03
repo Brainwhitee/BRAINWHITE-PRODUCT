@@ -31,9 +31,11 @@ export default async function RepoPage({ params }: { params: Promise<{ id: strin
       langs = Object.entries(JSON.parse(repo.languages) as Record<string, number>).sort((a, b) => b[1] - a[1]);
     }
   } catch {}
-  const isStalled = Boolean(run && repo.syncStatus === "RUNNING" && (Date.now() - new Date(run.startedAt).getTime() > 2 * 60 * 1000));
-  const running = repo.syncStatus === "RUNNING" && !isStalled;
   const syncJob = await latestRepoSyncJob(db, { orgId: me.orgId, repoId: repo.id });
+  // A chunked import runs across many job claims, so an old RUNNING run is only stalled when no sync job is still active.
+  const jobActive = syncJob?.status === "QUEUED" || syncJob?.status === "RUNNING";
+  const isStalled = Boolean(run && repo.syncStatus === "RUNNING" && !jobActive && (Date.now() - new Date(run.startedAt).getTime() > 2 * 60 * 1000));
+  const running = repo.syncStatus === "RUNNING" && !isStalled;
   const queued = syncJob?.status === "QUEUED" && !running;
   const manage = can(me.role, "codebase:manage");
 
