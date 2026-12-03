@@ -206,32 +206,38 @@ export async function acceptInvite(token: string, _: FormState, fd: FormData): P
   if (password.length < 8) return { error: "Password must be at least 8 characters" };
   if (await db.user.findUnique({ where: { email: inv.email } })) return { error: "Account already exists. Log in instead." };
 
-  // Email is locked to the invited address and verified automatically through private invite token
-  const user = await db.user.create({
-    data: {
-      orgId: inv.orgId,
-      name,
-      email: inv.email,
-      role: inv.role,
-      passwordHash: await bcrypt.hash(password, 12),
-      emailVerifiedAt: new Date(),
-    },
-  });
-  await db.invitation.update({ where: { id: inv.id }, data: { status: "ACCEPTED" } });
+  // Email is locked to the invited address and verified automatically through private invite token.
+  // User, invitation status and path assignment commit together: if any step fails nothing is kept and
+  // the invite stays PENDING, so the person can retry or the manager can resend.
+  const passwordHash = await bcrypt.hash(password, 12);
+  let user;
+  try {
+    user = await db.$transaction(async (tx) => {
+      const claimed = await tx.invitation.updateMany({ where: { id: inv.id, status: "PENDING" }, data: { status: "ACCEPTED" } });
+      if (claimed.count !== 1) throw new Error("Invitation already used");
+      const created = await tx.user.create({
+        data: { orgId: inv.orgId, name, email: inv.email, role: inv.role, passwordHash, emailVerifiedAt: new Date() },
+      });
+      if (inv.pathId) {
+        const inviter = await tx.user.findFirst({ where: { id: inv.invitedBy, orgId: inv.orgId } });
+        await createAssignment({
+          orgId: inv.orgId,
+          userId: created.id,
+          pathId: inv.pathId,
+          startDate: inv.startDate ?? new Date(),
+          mentorId: null,
+          assignerName: inviter?.name ?? "Your manager",
+          client: tx,
+        });
+      }
+      return created;
+    }, { timeout: 20_000 });
+  } catch (err) {
+    console.error("[invite] accept failed:", err instanceof Error ? err.message : "unknown error");
+    return { error: "We could not finish creating your account. Ask your manager to resend the invite." };
+  }
   await audit(inv.orgId, user.id, "invite.accepted", inv.email);
   await notify(inv.invitedBy, "Invite accepted", `${name} (${inv.email}) joined.`);
-
-  if (inv.pathId) {
-    const inviter = await db.user.findUnique({ where: { id: inv.invitedBy } });
-    await createAssignment({
-      orgId: inv.orgId,
-      userId: user.id,
-      pathId: inv.pathId,
-      startDate: inv.startDate ?? new Date(),
-      mentorId: null,
-      assignerName: inviter?.name ?? "Your manager",
-    });
-  }
   await createSession(user.id);
   redirect(inv.role === "CANDIDATE" ? "/connect-github" : "/dashboard");
 }
