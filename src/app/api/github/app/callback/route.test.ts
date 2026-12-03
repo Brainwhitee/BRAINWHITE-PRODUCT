@@ -40,22 +40,35 @@ function call(qs: string, opts: CallOpts = {}) {
 const loc = (r: Response) => new URL(r.headers.get("location")!);
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
 
-// Only the GitHub network boundary is mocked. `userInstallations` = installations the code's user can access.
-function mockGitHub(userInstallations: number[], opts: { badCode?: boolean } = {}) {
+// Only the GitHub network boundary is mocked. `userInstallations` = installations the code's user can access;
+// a bare id is an Organization account, and by default the user is an active admin of it.
+type Account = { id: number; login: string; type: "Organization" | "User" };
+type MockOpts = {
+  badCode?: boolean;
+  membership?: { status?: number; role?: string; state?: string };
+  me?: { id: number };
+  meStatus?: number;
+};
+function mockGitHub(userInstallations: Array<number | { id: number; account?: Account }>, opts: MockOpts = {}) {
+  const installs = userInstallations.map((i) =>
+    typeof i === "number" ? { id: i, account: { id: 9000 + i, login: "acme-org", type: "Organization" as const } } : i,
+  );
   const fetchMock = vi.fn(async (url: string | URL) => {
     const u = String(url);
     if (u.startsWith("https://github.com/login/oauth/access_token")) {
       return json(opts.badCode ? { error: "bad_verification_code" } : { access_token: "ghu_test" });
     }
-    if (u.startsWith("https://api.github.com/user/installations")) {
-      return json({ installations: userInstallations.map((id) => ({ id })) });
+    if (u.startsWith("https://api.github.com/user/installations")) return json({ installations: installs });
+    if (u.startsWith("https://api.github.com/user/memberships/orgs/")) {
+      const m = opts.membership ?? {};
+      return json({ role: m.role ?? "admin", state: m.state ?? "active" }, m.status ?? 200);
     }
+    if (u === "https://api.github.com/user") return json(opts.me ?? { id: 1 }, opts.meStatus ?? 200);
     return json({}, 404);
   });
   vi.stubGlobal("fetch", fetchMock);
   return fetchMock;
 }
-
 beforeEach(() => {
   sessionToken = undefined;
   subject = undefined;
@@ -93,6 +106,76 @@ describe("GET /api/github/app/callback", () => {
     expect(await testDb.auditLog.count({ where: { orgId: org.id, action: "org.github_app_install_rejected" } })).toBe(1);
   });
 
+  it("rejects a plain org member (not an admin) who can see the installation", async () => {
+    const { org, user } = await makeUser("OWNER");
+    await login(user.id);
+    mockGitHub([222], { membership: { role: "member" } });
+    const res = await call("installation_id=222&code=abc");
+    expect(loc(res).searchParams.get("error")).toBe("installation_not_authorized");
+    expect((await testDb.organisation.findUnique({ where: { id: org.id } }))?.githubInstallationId).toBeNull();
+    expect(await testDb.auditLog.count({ where: { orgId: org.id, action: "org.github_app_install_rejected", target: "222" } })).toBe(1);
+  });
+
+  it("rejects an admin whose membership is still pending", async () => {
+    const { org, user } = await makeUser("OWNER");
+    await login(user.id);
+    mockGitHub([222], { membership: { role: "admin", state: "pending" } });
+    const res = await call("installation_id=222&code=abc");
+    expect(loc(res).searchParams.get("error")).toBe("installation_not_authorized");
+    expect((await testDb.organisation.findUnique({ where: { id: org.id } }))?.githubInstallationId).toBeNull();
+  });
+
+  it("rejects a user with no membership in the installation's org (404)", async () => {
+    const { org, user } = await makeUser("OWNER");
+    await login(user.id);
+    mockGitHub([222], { membership: { status: 404 } });
+    const res = await call("installation_id=222&code=abc");
+    expect(loc(res).searchParams.get("error")).toBe("installation_not_authorized");
+    expect((await testDb.organisation.findUnique({ where: { id: org.id } }))?.githubInstallationId).toBeNull();
+  });
+
+  it("fails closed as unverifiable when the membership lookup is forbidden (App lacks members permission)", async () => {
+    const { org, user } = await makeUser("OWNER");
+    await login(user.id);
+    mockGitHub([222], { membership: { status: 403 } });
+    const res = await call("installation_id=222&code=abc");
+    expect(loc(res).searchParams.get("error")).toBe("app_installation_unverifiable");
+    expect((await testDb.organisation.findUnique({ where: { id: org.id } }))?.githubInstallationId).toBeNull();
+  });
+
+  it("binds a personal-account installation only when the account is the signed-in GitHub user", async () => {
+    const mine = await makeUser("OWNER", "mine");
+    await login(mine.user.id);
+    mockGitHub([{ id: 333, account: { id: 42, login: "octocat", type: "User" } }], { me: { id: 42 } });
+    const ok = await call("installation_id=333&code=abc");
+    expect(loc(ok).searchParams.get("installed")).toBe("true");
+    expect((await testDb.organisation.findUnique({ where: { id: mine.org.id } }))?.githubInstallationId).toBe("333");
+
+    const other = await makeUser("OWNER", "other");
+    await login(other.user.id);
+    mockGitHub([{ id: 444, account: { id: 77, login: "someone-else", type: "User" } }], { me: { id: 42 } });
+    const bad = await call("installation_id=444&code=abc");
+    expect(loc(bad).searchParams.get("error")).toBe("installation_not_authorized");
+    expect((await testDb.organisation.findUnique({ where: { id: other.org.id } }))?.githubInstallationId).toBeNull();
+  });
+
+  it("rejects an installation with no account information or an unknown account type", async () => {
+    const { org, user } = await makeUser("OWNER");
+    await login(user.id);
+    mockGitHub([{ id: 555 }]);
+    const res = await call("installation_id=555&code=abc");
+    expect(loc(res).searchParams.get("error")).toBe("installation_not_authorized");
+    expect((await testDb.organisation.findUnique({ where: { id: org.id } }))?.githubInstallationId).toBeNull();
+  });
+
+  it("rejects an org login that is not a valid GitHub login without calling the membership API", async () => {
+    const { user } = await makeUser("OWNER");
+    await login(user.id);
+    const fetchMock = mockGitHub([{ id: 666, account: { id: 1, login: "../user", type: "Organization" } }]);
+    const res = await call("installation_id=666&code=abc");
+    expect(loc(res).searchParams.get("error")).toBe("installation_not_authorized");
+    expect(fetchMock.mock.calls.some(([u]) => String(u).includes("/memberships/"))).toBe(false);
+  });
   it("rejects an invalid or reused OAuth code", async () => {
     const { org, user } = await makeUser("MANAGER");
     await login(user.id);
