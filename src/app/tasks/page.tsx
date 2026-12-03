@@ -4,6 +4,7 @@ import { db } from "@/lib/db";
 import { can } from "@/lib/rbac";
 import { Shell } from "@/components/Shell";
 import { ActionForm, inputCls } from "@/components/ActionForm";
+import { isOrgGithubConnected } from "@/lib/domain/github-connected";
 import { createTask } from "./actions";
 import { CheckSquare, Plus, GitPullRequest, Calendar, Clock, GitBranch } from "lucide-react";
 
@@ -106,8 +107,7 @@ export default async function Tasks({ searchParams }: { searchParams: Promise<{ 
     db.user.findMany({ where: { orgId: me.orgId } }),
   ]);
   const people = new Map(usersList.map((u) => [u.id, u.name]));
-  const org = await db.organisation.findUnique({ where: { id: me.orgId }, select: { githubInstallationId: true, githubTokenEnc: true } });
-  const githubConnected = Boolean(org?.githubInstallationId || org?.githubTokenEnc || process.env.GITHUB_TOKEN);
+  const githubConnected = await isOrgGithubConnected(me.orgId);
 
   return (
     <Shell user={me}>
