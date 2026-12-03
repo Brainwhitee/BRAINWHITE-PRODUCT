@@ -1,41 +1,6 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
-
-// Public pages that do not require authentication
-const PUBLIC_EXACT_PATHS = new Set([
-  "/",
-  "/how-it-works",
-  "/security",
-  "/pricing",
-  "/product",
-  "/architecture",
-  "/terms",
-  "/privacy",
-  "/login",
-  "/signup",
-  "/forgot-password",
-  "/reset-password",
-  "/book-demo",
-  // Authenticated by CRON_SECRET inside the route. Exact match, so /api/jobs/run-x or /api/jobs/run/x stay protected.
-  "/api/jobs/run",
-]);
-
-// Public path prefixes
-const PUBLIC_PREFIXES = [
-  "/invite",
-  "/verify-email",
-  "/api/auth",
-  "/api/github",
-  "/api/support-chat",
-  "/api/book-demo",
-  "/api/chat",
-];
-
-function isPublicPath(pathname: string): boolean {
-  const normalized = pathname.length > 1 && pathname.endsWith("/") ? pathname.slice(0, -1) : pathname;
-  if (PUBLIC_EXACT_PATHS.has(normalized)) return true;
-  return PUBLIC_PREFIXES.some((p) => normalized.startsWith(p));
-}
+import { isPublicPath } from "@/lib/public-paths";
 
 // Paths that should NOT show marketing header / support chat
 const AUTH_PATHS = [

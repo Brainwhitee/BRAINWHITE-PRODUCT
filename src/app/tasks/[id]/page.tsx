@@ -35,7 +35,7 @@ export default async function TaskDetail({ params }: { params: Promise<{ id: str
       <p className="mb-4 text-sm text-slate-600">
         <b>{ta.status.toLowerCase().replace(/_/g, " ")}</b> · due {ta.dueAt.toDateString()}{" "}
         {ta.status !== "DONE" ? `(${days >= 0 ? `${days}d left` : `${-days}d overdue`})` : ta.onTime ? "(on time)" : "(late)"}
-        {ta.task.issueNumber && <> · issue {ta.task.issueUrl ? <a className="underline" href={ta.task.issueUrl} target="_blank">#{ta.task.issueNumber}</a> : `#${ta.task.issueNumber}`}</>}
+        {ta.task.issueNumber && ta.task.issueUrl && <> · issue <a className="underline" href={ta.task.issueUrl} target="_blank" rel="noopener noreferrer">#{ta.task.issueNumber}</a></>}
       </p>
       {ta.task.description && <p className="mb-4 whitespace-pre-wrap text-sm">{ta.task.description}</p>}
       {acceptance.length > 0 && (
@@ -47,7 +47,7 @@ export default async function TaskDetail({ params }: { params: Promise<{ id: str
 
       <section className="mb-4 text-sm">
         <h2 className="mb-1 font-medium">Pull requests</h2>
-        {ta.prs.length === 0 && <p className="text-slate-500">No PR linked yet. Reference the issue with &quot;Closes #{ta.task.issueNumber}&quot; in your PR.</p>}
+        {ta.prs.length === 0 && <p className="text-slate-500">No PR linked yet. {ta.task.issueNumber && ta.task.issueUrl ? <>Reference the issue with &quot;Closes #{ta.task.issueNumber}&quot; in your PR.</> : "No GitHub issue is linked to this task. Ask your manager to link one."}</p>}
         {ta.prs.map((pr) => {
           const parts = JSON.parse(pr.qualityBreakdown) as Record<string, number>;
           const fb = pr.feedback ? (JSON.parse(pr.feedback) as { strengths: string[]; improve: string[] }) : null;

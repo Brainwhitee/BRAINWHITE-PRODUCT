@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { logServerError } from "@/lib/safe-error";
 import { requireUser } from "@/lib/auth";
 import { generateSlides, getSlideDecks, type GenerateSlidesInput } from "@/lib/domain/slides";
 
@@ -35,7 +36,7 @@ export async function POST(req: NextRequest) {
     const deck = await generateSlides(input);
     return NextResponse.json({ deck });
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : "Failed to generate slides";
-    return NextResponse.json({ error: msg }, { status: 500 });
+    logServerError("slides", err);
+    return NextResponse.json({ error: "Failed to generate slides. Try again." }, { status: 500 });
   }
 }

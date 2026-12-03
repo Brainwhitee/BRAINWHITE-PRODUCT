@@ -1,6 +1,7 @@
 import { NextResponse, NextRequest } from "next/server";
 import { newToken } from "@/lib/crypto";
 import { appUrl } from "@/lib/config";
+import { safeErrorTag } from "@/lib/log-safe";
 
 export async function GET(req: NextRequest) {
   try {
@@ -30,15 +31,22 @@ export async function GET(req: NextRequest) {
     url.searchParams.set("prompt", "select_account");
 
     const res = NextResponse.redirect(url);
-    res.cookies.set("g_state", state, { httpOnly: true, sameSite: "lax", maxAge: 600, path: "/" });
-    res.cookies.set("g_mode", mode, { httpOnly: true, sameSite: "lax", maxAge: 600, path: "/" });
-    res.cookies.set("g_redirect_uri", redirectUri, { httpOnly: true, sameSite: "lax", maxAge: 600, path: "/" });
+    const cookieOpts = {
+      httpOnly: true,
+      sameSite: "lax" as const,
+      secure: process.env.NODE_ENV === "production",
+      maxAge: 600,
+      path: "/",
+    };
+    res.cookies.set("g_state", state, cookieOpts);
+    res.cookies.set("g_mode", mode, cookieOpts);
+    res.cookies.set("g_redirect_uri", redirectUri, cookieOpts);
     if (redirectParam && redirectParam.startsWith("/") && !redirectParam.startsWith("//")) {
-      res.cookies.set("auth_redirect", redirectParam, { httpOnly: true, sameSite: "lax", maxAge: 600, path: "/" });
+      res.cookies.set("auth_redirect", redirectParam, cookieOpts);
     }
     return res;
   } catch (err: unknown) {
-    console.error("Google OAuth start error:", err);
+    console.error("Google OAuth start error:", safeErrorTag(err));
     const url = new URL("/login", req.url);
     url.searchParams.set("error", "google_token_failed");
     return NextResponse.redirect(url);
