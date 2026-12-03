@@ -16,14 +16,9 @@ let n = 0;
 const fetchMock = vi.fn();
 const realFetch = globalThis.fetch;
 
-async function makeOrg(tag: string, withToken = true) {
+async function makeOrg(tag: string, withGithubToken = true) {
   const org = await testDb.organisation.create({
-    data: {
-      name: `Org ${tag}`,
-      slug: `tsk-${run}-${tag}`,
-      // GitHub is connected through the org's stored token (GitHub App/PAT), not process.env.
-      githubTokenEnc: withToken ? encrypt("ghp_test_token") : null,
-    },
+    data: { name: `Org ${tag}`, slug: `tsk-${run}-${tag}`, githubTokenEnc: withGithubToken ? encrypt("org-pat") : null },
   });
   orgIds.push(org.id);
   const project = await testDb.project.create({ data: { orgId: org.id, name: `proj-${tag}` } });
@@ -51,6 +46,8 @@ beforeEach(() => {
   // Only GitHub is mocked; Prisma talks to the real test database.
   vi.stubGlobal("fetch", ((url: string, init?: RequestInit) =>
     String(url).startsWith("https://api.github.com") ? fetchMock(url, init) : realFetch(url, init)) as typeof fetch);
+  vi.stubEnv("ENCRYPTION_KEY", "a".repeat(64));
+  vi.stubEnv("GITHUB_TOKEN", "ghp_test_server_token_must_not_be_used");
 });
 
 afterEach(async () => {
@@ -81,7 +78,7 @@ describe("createTask with createIssue", () => {
     expect(await taskCount(org.id)).toBe(0);
   });
 
-  it("saves nothing and says GitHub is not connected when there is no token", async () => {
+  it("saves nothing and says GitHub is not connected when the org has no credentials, even with a server token set", async () => {
     const { org, repo, login } = await makeOrg("nc", false);
     await login("OWNER");
     const res = await createTask(undefined, form(repo.id));
@@ -91,7 +88,8 @@ describe("createTask with createIssue", () => {
   });
 
   it("still creates a task without an issue when createIssue is off, with null number and url", async () => {
-    const { org, repo, login } = await makeOrg("off", false);
+    vi.stubEnv("GITHUB_TOKEN", "");
+    const { org, repo, login } = await makeOrg("off");
     await login("OWNER");
     const fd = form(repo.id);
     fd.delete("createIssue");
