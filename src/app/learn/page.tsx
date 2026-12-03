@@ -61,6 +61,16 @@ export default async function Learn() {
         </div>
       </div>
 
+      {rows.length > 0 && (
+        <Link
+          href="/learn/next"
+          className="mb-6 inline-flex items-center gap-1.5 rounded-lg bg-black px-3 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+        >
+          <span>What to do next</span>
+          <ArrowRight className="size-3" />
+        </Link>
+      )}
+
       {rows.length === 0 && (
         <div className="rounded-2xl border border-dashed border-slate-300 p-8 text-center bg-white shadow-xs">
           <BookOpen className="mx-auto size-10 text-slate-400 mb-3" />
