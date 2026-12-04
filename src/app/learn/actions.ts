@@ -8,7 +8,7 @@ import { getUser, requireUser } from "@/lib/auth";
 import { audit } from "@/lib/audit";
 import { appUrl } from "@/lib/config";
 import { assignmentProgress } from "@/lib/domain/assign";
-import { MENTOR_ROLES } from "@/lib/domain/org-refs";
+import { MENTOR_ROLES, orgMentorOrNull } from "@/lib/domain/org-refs";
 import { notify, sendEmail } from "@/lib/mailer";
 import { rateLimitDb } from "@/lib/rate-limit";
 
@@ -60,7 +60,7 @@ export async function askMentor(input: unknown): Promise<AskMentorResult> {
 
 export async function markComplete(fd: FormData) {
   const me = await requireUser();
-  const a = await db.assignment.findFirst({ where: { id: String(fd.get("assignmentId")), userId: me.id } });
+  const a = await db.assignment.findFirst({ where: { id: String(fd.get("assignmentId")), userId: me.id, orgId: me.orgId } });
   const itemId = String(fd.get("itemId"));
   const nextId = String(fd.get("nextId") || "");
   if (!a) return;
@@ -70,8 +70,9 @@ export async function markComplete(fd: FormData) {
   const p = await assignmentProgress(a.id);
   if (p.total > 0 && p.completed === p.total && a.status === "ACTIVE") {
     await db.assignment.update({ where: { id: a.id }, data: { status: "COMPLETED" } });
-    if (a.mentorId) await notify(a.mentorId, "Learning path completed", `${me.name} finished all mandatory items.`);
+    const mentor = await orgMentorOrNull(a.orgId, a.mentorId);
+    if (mentor) await notify(mentor.id, "Learning path completed", `${me.name} finished all mandatory items.`);
   }
   revalidatePath(`/learn/${a.id}`);
-  redirect(nextId ? `/learn/${a.id}/${nextId}` : `/learn/${a.id}`);
+  redirect(nextId ? `/learn/${a.id}/${nextId}` : "/learn/next");
 }
