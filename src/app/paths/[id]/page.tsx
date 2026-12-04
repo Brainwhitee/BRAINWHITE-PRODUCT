@@ -4,7 +4,8 @@ import { requirePermission } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { can } from "@/lib/rbac";
 import { Shell } from "@/components/Shell";
-import { ActionForm, inputCls, btnCls } from "@/components/ActionForm";
+import { ActionForm } from "@/components/ActionForm";
+import { inputCls, btnCls } from "@/components/form-styles";
 import {
   addChunkItem, addContentItem, addModuleItems, addSection, assignPath, deleteHandout, deleteSection,
   moveItem, removeItem, setPublished, updateItem, uploadHandout,

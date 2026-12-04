@@ -85,7 +85,7 @@ describe("setBlocked notifies only an in-organisation mentor", () => {
   it("notifies a mentor of the same organisation", async () => {
     const { candidate, mentor, ta } = await setup("same");
     await loginAs(candidate.id);
-    await setBlocked(fd({ id: ta.id, reason: "stuck on auth" }));
+    await setBlocked(undefined, fd({ id: ta.id, reason: "stuck on auth" }));
     expect((await testDb.taskAssignment.findUniqueOrThrow({ where: { id: ta.id } })).status).toBe("BLOCKED");
     expect(await notificationsFor(mentor.id)).toEqual([expect.objectContaining({ title: "Help requested" })]);
   });
@@ -93,20 +93,20 @@ describe("setBlocked notifies only an in-organisation mentor", () => {
   it("does not notify a mentor id from another organisation", async () => {
     const { candidate, mentor, ta } = await setup("foreign");
     await loginAs(candidate.id);
-    await setBlocked(fd({ id: ta.id, reason: "stuck on auth" }));
+    await setBlocked(undefined, fd({ id: ta.id, reason: "stuck on auth" }));
     expect((await testDb.taskAssignment.findUniqueOrThrow({ where: { id: ta.id } })).status).toBe("BLOCKED");
     expect(await notificationsFor(mentor.id)).toEqual([]);
   });
 
   it("requires a session", async () => {
-    await expect(setBlocked(fd({ id: "x" }))).rejects.toThrow("REDIRECT:/login");
+    await expect(setBlocked(undefined, fd({ id: "x" }))).rejects.toThrow("REDIRECT:/login");
   });
 
   it("does not let another organisation's user block the task", async () => {
     const { ta } = await setup("same");
     const b = await makeOrg("c");
     await loginAs((await b.mk("CANDIDATE")).id);
-    await setBlocked(fd({ id: ta.id, reason: "x" }));
+    await setBlocked(undefined, fd({ id: ta.id, reason: "x" }));
     expect((await testDb.taskAssignment.findUniqueOrThrow({ where: { id: ta.id } })).status).toBe("NOT_STARTED");
   });
 });

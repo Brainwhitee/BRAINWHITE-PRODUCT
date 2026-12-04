@@ -4,7 +4,8 @@ import { requireUser } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { can } from "@/lib/rbac";
 import { Shell } from "@/components/Shell";
-import { ActionForm, inputCls } from "@/components/ActionForm";
+import { ActionForm } from "@/components/ActionForm";
+import { inputCls } from "@/components/form-styles";
 import { githubRepoPath, suggestedBranch } from "@/lib/domain/pr-link";
 import { linkMyPullRequest, overridePrScore, reviewTask, setBlocked, simulateEvent } from "../actions";
 
@@ -113,26 +114,26 @@ export default async function TaskDetail({ params }: { params: Promise<{ id: str
       </section>
 
       {isCand && ta.status !== "DONE" && (
-        <form action={setBlocked} className="mb-4 flex gap-2 text-sm">
+        <ActionForm action={setBlocked} className="mb-4 flex flex-wrap gap-2 text-sm">
           <input type="hidden" name="id" value={ta.id} />
           {ta.status === "BLOCKED" ? (
             <button className="rounded border px-3 py-1">Unblock ({ta.blockedReason})</button>
           ) : (
             <>
-              <input name="reason" placeholder="What are you blocked on?" className="flex-1 rounded border px-2 py-1" />
+              <input name="reason" aria-label="What are you blocked on?" placeholder="What are you blocked on?" className="flex-1 rounded border px-2 py-1" />
               <button className="rounded border px-3 py-1">Flag as blocked / request help</button>
             </>
           )}
-        </form>
+        </ActionForm>
       )}
 
       {canReview && (
-        <form action={reviewTask} className="mb-4 flex gap-2 text-sm">
+        <ActionForm action={reviewTask} className="mb-4 flex flex-wrap gap-2 text-sm">
           <input type="hidden" name="id" value={ta.id} />
-          <input name="comment" placeholder="Review comment" className="flex-1 rounded border px-2 py-1" />
+          <input name="comment" aria-label="Review comment" placeholder="Review comment" className="flex-1 rounded border px-2 py-1" />
           <button name="verdict" value="approve" className="rounded bg-green-600 px-3 py-1 text-white">Approve</button>
           <button name="verdict" value="changes" className="rounded bg-amber-600 px-3 py-1 text-white">Request changes</button>
-        </form>
+        </ActionForm>
       )}
 
       {simulator && (

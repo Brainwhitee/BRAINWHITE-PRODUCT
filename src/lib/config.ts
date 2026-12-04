@@ -129,6 +129,26 @@ export function cronSecret(): string | null {
   return raw.length >= CRON_SECRET_MIN_LENGTH ? raw : null;
 }
 export const isCronConfigured = () => cronSecret() !== null;
+
+// Handout file storage. STORAGE_DRIVER defaults to "local" outside production and "vercel-blob" in
+// production; "local" is refused in production (Vercel's disk is read-only and per-instance). A missing
+// BLOB_READ_WRITE_TOKEN is a visible "not configured" state, never a fake success.
+export type StorageConfig =
+  | { ok: true; driver: "local" }
+  | { ok: true; driver: "vercel-blob"; token: string }
+  | { ok: false; reason: string };
+
+export function storageConfig(): StorageConfig {
+  const isProd = process.env.NODE_ENV === "production";
+  const raw = (process.env.STORAGE_DRIVER ?? "").trim();
+  const parsed = z.enum(["local", "vercel-blob"]).safeParse(raw || (isProd ? "vercel-blob" : "local"));
+  if (!parsed.success) return { ok: false, reason: `STORAGE_DRIVER must be "local" or "vercel-blob", got "${raw}"` };
+  if (parsed.data === "local") {
+    return isProd ? { ok: false, reason: "STORAGE_DRIVER=local is not allowed in production" } : { ok: true, driver: "local" };
+  }
+  const token = (process.env.BLOB_READ_WRITE_TOKEN ?? "").trim();
+  return token ? { ok: true, driver: "vercel-blob", token } : { ok: false, reason: "BLOB_READ_WRITE_TOKEN is not set" };
+}
 // Inbox that receives public "book a demo" requests. Null = not configured (the route then
 // answers with an honest "not configured" error instead of pretending the request was sent).
 export function demoRequestRecipient(): string | null {
