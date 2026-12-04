@@ -8,6 +8,7 @@ import { IGNORED_DIRS } from "./filter";
 import { fetchWithRetry, rateLimitHint } from "../github-fetch";
 import { repoImportLimits, type RepoImportLimits } from "../config";
 import { githubRepoPath } from "../github-repo";
+import { SYNC_ERROR_TEXT } from "./sync-error";
 
 export type SourceFile = { path: string; size: number; abs: string };
 export type LoadedSource = { root: string; files: SourceFile[]; sha: string | null; cleanup: () => Promise<void> };
@@ -77,7 +78,7 @@ export async function loadSource(
 }
 
 // Fixed, user-safe text stored on the SyncRun. The reason stays on the error object for callers and tests.
-export const REPO_TOO_LARGE_TEXT = "Repository is too large to import.";
+export const REPO_TOO_LARGE_TEXT = SYNC_ERROR_TEXT.tooLarge;
 export type TooLargeReason = "github-size" | "extract-bytes" | "entries";
 export class RepoTooLargeError extends Error {
   readonly code = "REPO_TOO_LARGE";
