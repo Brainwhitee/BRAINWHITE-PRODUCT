@@ -97,6 +97,74 @@ export async function recordLoginFailure(
   return rows[0].failures >= threshold ? new Date(lockedUntilMs) : null;
 }
 
+export type LoginSlot = { ok: true; attempt: number } | { ok: false; lockedUntil: Date };
+
+// Claims one login attempt for `key` BEFORE the password is checked, so parallel guesses cannot
+// all pass the lock check. The increment is one INSERT ... ON CONFLICT DO UPDATE statement (Prisma
+// native upsert on a single unique field), so each request gets a distinct attempt number.
+// Attempts beyond `threshold` are refused without a password check. The slot is released by
+// clearLoginFailures on success; a failed check calls lockLoginIfExhausted.
+export async function reserveLoginAttempt(
+  client: DbClient,
+  key: string,
+  threshold = 5,
+  lockMs = 15 * 60 * 1000
+): Promise<LoginSlot> {
+  await purgeOldAttempts(client);
+  for (let tries = 0; tries < 2; tries++) {
+    const now = new Date();
+    const row = await client.loginAttempt.upsert({
+      where: { key },
+      create: { key, failures: 1, windowStartedAt: now },
+      update: { failures: { increment: 1 } },
+    });
+    if (row.lockedUntil && row.lockedUntil > now) return { ok: false, lockedUntil: row.lockedUntil };
+    if (row.lockedUntil) {
+      // The previous lock has expired: start a fresh streak. Exactly one request wins the reset;
+      // the others re-reserve against the reset row.
+      const { count } = await client.loginAttempt.updateMany({
+        where: { key, lockedUntil: row.lockedUntil },
+        data: { failures: 1, lockedUntil: null, windowStartedAt: now },
+      });
+      if (count === 1) return { ok: true, attempt: 1 };
+      continue;
+    }
+    if (row.failures > threshold) {
+      // Over the threshold but unlocked: the request holding the last slot has not called
+      // lockLoginIfExhausted yet, or it died before doing so. Set the lock here so the key cannot
+      // stay refused with no expiry. Only one caller sets it; the others read the winner's value.
+      const lockedUntil = new Date(now.getTime() + lockMs);
+      const { count } = await client.loginAttempt.updateMany({
+        where: { key, lockedUntil: null },
+        data: { lockedUntil },
+      });
+      if (count === 1) return { ok: false, lockedUntil };
+      const current = await client.loginAttempt.findUnique({ where: { key } });
+      if (current?.lockedUntil) return { ok: false, lockedUntil: current.lockedUntil };
+      // The row was cleared (successful login) or reset in between: reserve again.
+      continue;
+    }
+    return { ok: true, attempt: row.failures };
+  }
+  return { ok: false, lockedUntil: new Date(Date.now() + lockMs) };
+}
+
+// Called after a failed password check that held a reserved slot: locks the key once the
+// streak has used up `threshold` attempts. Returns the lock expiry when now locked.
+export async function lockLoginIfExhausted(
+  client: DbClient,
+  key: string,
+  threshold = 5,
+  lockMs = 15 * 60 * 1000
+): Promise<Date | null> {
+  const lockedUntil = new Date(Date.now() + lockMs);
+  const { count } = await client.loginAttempt.updateMany({
+    where: { key, failures: { gte: threshold }, lockedUntil: null },
+    data: { lockedUntil },
+  });
+  return count === 1 ? lockedUntil : null;
+}
+
 // Called after a successful login so one bad streak cannot lock out a real user.
 export async function clearLoginFailures(client: DbClient, key: string) {
   await client.loginAttempt.deleteMany({ where: { key } });
