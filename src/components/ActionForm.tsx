@@ -74,12 +74,12 @@ export function ActionForm({
     <form ref={formRef} action={formAction} className={className} aria-busy={pending}>
       {children}
       {state?.error && (
-        <p role="alert" className="text-xs font-semibold text-red-700 bg-red-50 border border-red-200 px-3 py-2 rounded-lg">
+<p role="alert" className="text-xs font-semibold text-slate-950">
           {state.error}
         </p>
       )}
       {state?.message && (
-        <p role="status" className="text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-3 py-2 rounded-lg">
+<p role="status" className="text-xs text-slate-500">
           {state.message}
         </p>
       )}
