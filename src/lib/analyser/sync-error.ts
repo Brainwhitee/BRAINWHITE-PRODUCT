@@ -5,6 +5,7 @@
 export const SYNC_ERROR_TEXT = {
   rateLimit: "GitHub rate limit reached. Try again later.",
   download: "Could not download the repository from GitHub. Check the owner/name, branch and access permissions.",
+  tooLarge: "Repository is too large to import.",
   location: "The repository location is not valid. Use owner/name for GitHub repositories.",
   localDisabled: "Local folder sources are not enabled on this server.",
   incremental: "A push could not be applied incrementally. A full sync was started instead.",
@@ -13,6 +14,8 @@ export const SYNC_ERROR_TEXT = {
 
 export function classifySyncError(e: unknown): string {
   const msg = e instanceof Error ? e.message : typeof e === "string" ? e : "";
+  const code = typeof e === "object" && e !== null ? (e as { code?: unknown }).code : undefined;
+  if (code === "REPO_TOO_LARGE") return SYNC_ERROR_TEXT.tooLarge;
   if (/rate limit/i.test(msg)) return SYNC_ERROR_TEXT.rateLimit;
   if (/must look like owner\/name/i.test(msg)) return SYNC_ERROR_TEXT.location;
   if (/local folder sources are disabled/i.test(msg)) return SYNC_ERROR_TEXT.localDisabled;

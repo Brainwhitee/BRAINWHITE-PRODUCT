@@ -14,6 +14,7 @@ describe("classifySyncError", () => {
     [new Error("GitHub download failed (404). Check owner/name, branch and access permissions."), SYNC_ERROR_TEXT.download],
     [new Error("GitHub fetch failed for src/a.ts (500)"), SYNC_ERROR_TEXT.download],
     [new TypeError("fetch failed"), SYNC_ERROR_TEXT.download],
+    [Object.assign(new Error("Repository is too large to import."), { code: "REPO_TOO_LARGE" }), SYNC_ERROR_TEXT.tooLarge],
     [new Error("GitHub source must look like owner/name"), SYNC_ERROR_TEXT.location],
     [new Error("Local folder sources are disabled (set ALLOW_LOCAL_REPOS=true for dev)"), SYNC_ERROR_TEXT.localDisabled],
     [new Error(`ENOENT: no such file or directory, access '/srv/${SECRET}'`), SYNC_ERROR_TEXT.unknown],

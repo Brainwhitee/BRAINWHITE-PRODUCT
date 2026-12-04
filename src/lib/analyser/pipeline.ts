@@ -3,6 +3,7 @@ import fs from "fs/promises";
 import { createHash } from "crypto";
 import { db } from "../db";
 import { loadSource } from "./source";
+import { repoImportLimits } from "../config";
 import { languageOf, makeFilter } from "./filter";
 import { redactSecrets } from "./secrets";
 import { isParsable, parseSource } from "./parse";
@@ -78,9 +79,17 @@ export async function syncRepository(repoId: string): Promise<string> {
     let skipped = 0;
     let redactions = 0;
     const redactionsByFile = new Map<string, number>();
+    // Index at most maxFiles files; path order keeps the same subset across syncs. Extra files make the index partial.
+    const { maxFiles } = repoImportLimits();
+    let overCap = 0;
 
-    for (const f of src.files) {
+    for (const f of [...src.files].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))) {
       if (filter(f.path, f.size)) {
+        skipped++;
+        continue;
+      }
+      if (loaded.length >= maxFiles) {
+        overCap++;
         skipped++;
         continue;
       }
@@ -406,7 +415,7 @@ export async function syncRepository(repoId: string): Promise<string> {
         finishedAt: new Date(),
         sha,
         filesParsed: parsed,
-        progress: `Done. Imports: ${importStats.internal} internal resolved, ${importStats.unresolved} unresolved, ${importStats.external} external`,
+        progress: `Done. ${overCap ? `Partial index: ${loaded.length} of ${loaded.length + overCap} files indexed (limit ${maxFiles}). ` : ""}Imports: ${importStats.internal} internal resolved, ${importStats.unresolved} unresolved, ${importStats.external} external`,
         summariesGenerated: stats.calls,
         importsResolved: importStats.internal,
         importsUnresolved: importStats.unresolved,
