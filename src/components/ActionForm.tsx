@@ -2,6 +2,7 @@
 
 import { useActionState, useEffect, useRef, useState } from "react";
 import type { FormState } from "@/app/actions";
+import { btnCls, inputCls } from "./form-styles";
 
 // Read-only link with a copy button. Falls back to selecting the text when the clipboard API is unavailable.
 function CopyLink({ link }: { link: string }) {
@@ -36,11 +37,8 @@ function CopyLink({ link }: { link: string }) {
   );
 }
 
-export const inputCls =
-  "w-full rounded-md border border-slate-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none";
-export const btnCls =
-  "rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50 cursor-pointer";
-
+// `submit` renders the default submit button. Omit it when the children provide their own submit
+// buttons (for example two buttons with different `name`/`value` pairs).
 export function ActionForm({
   action,
   children,
@@ -50,7 +48,7 @@ export function ActionForm({
 }: {
   action: (s: FormState, fd: FormData) => Promise<FormState>;
   children: React.ReactNode;
-  submit: string;
+  submit?: string;
   className?: string;
   // React 19 clears the form after an action. Set this to put the typed values back when the action returns an error, so the user can retry.
   keepValuesOnError?: boolean;
@@ -73,22 +71,22 @@ export function ActionForm({
     }
   }, [state, keepValuesOnError]);
   return (
-    <form ref={formRef} action={formAction} className={className}>
+    <form ref={formRef} action={formAction} className={className} aria-busy={pending}>
       {children}
       {state?.error && (
-        <p className="text-xs font-semibold text-red-700 bg-red-50 border border-red-200 px-3 py-2 rounded-lg">
+        <p role="alert" className="text-xs font-semibold text-red-700 bg-red-50 border border-red-200 px-3 py-2 rounded-lg">
           {state.error}
         </p>
       )}
       {state?.message && (
-        <p className="text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-3 py-2 rounded-lg">
+        <p role="status" className="text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-3 py-2 rounded-lg">
           {state.message}
         </p>
       )}
       {state?.inviteLink && <CopyLink key={state.inviteLink} link={state.inviteLink} />}
-      <button className={btnCls} disabled={pending}>
+      {submit && <button className={btnCls} disabled={pending}>
         {pending ? "Working…" : submit}
-      </button>
+      </button>}
     </form>
   );
 }

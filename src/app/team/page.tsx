@@ -3,7 +3,9 @@ import { requirePermission } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { can } from "@/lib/rbac";
 import { Shell } from "@/components/Shell";
-import { ActionForm, inputCls } from "@/components/ActionForm";
+import { ActionForm } from "@/components/ActionForm";
+import { inputCls } from "@/components/form-styles";
+import { ConfirmSubmitButton } from "@/components/ConfirmSubmitButton";
 import { changeRole, deactivateMember, inviteMember, resendInvite, revokeInvite } from "../actions";
 import { Users, UserPlus, Mail, Shield, CheckCircle2, Clock, GitBranch } from "lucide-react";
 
@@ -142,13 +144,19 @@ export default async function Team() {
                     {can(me.role, "members:deactivate") && m.role !== "OWNER" && m.id !== me.id && (
                       <form action={deactivateMember}>
                         <input type="hidden" name="id" value={m.id} />
-                        <button
-                          className={`text-xs font-semibold hover:underline cursor-pointer ${
-                            m.status === "ACTIVE" ? "text-red-600" : "text-emerald-700"
-                          }`}
-                        >
-                          {m.status === "ACTIVE" ? "Deactivate" : "Reactivate"}
-                        </button>
+                        {m.status === "ACTIVE" ? (
+                          <ConfirmSubmitButton
+                            prompt={`Deactivate ${m.name}? They can no longer sign in.`}
+                            confirmLabel="Deactivate"
+                            className="text-xs font-semibold hover:underline cursor-pointer text-red-600"
+                          >
+                            Deactivate
+                          </ConfirmSubmitButton>
+                        ) : (
+                          <button className="text-xs font-semibold hover:underline cursor-pointer text-emerald-700">
+                            Reactivate
+                          </button>
+                        )}
                       </form>
                     )}
                   </td>

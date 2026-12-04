@@ -3,7 +3,9 @@ import { requirePermission } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { can } from "@/lib/rbac";
 import { Shell } from "@/components/Shell";
-import { ActionForm, inputCls } from "@/components/ActionForm";
+import { ActionForm } from "@/components/ActionForm";
+import { inputCls } from "@/components/form-styles";
+import { ConfirmSubmitButton } from "@/components/ConfirmSubmitButton";
 import { RepoPicker } from "@/components/RepoPicker";
 import { listInstallationReposCached } from "@/lib/domain/github-repos";
 import { addRepository, disconnectGithubApp, saveCustomGithubPat } from "../actions";
@@ -120,13 +122,14 @@ export default async function Projects({ searchParams }: ProjectsProps) {
                   <ExternalLink className="size-3 text-slate-400" />
                 </a>
                 <form action={disconnectGithubApp}>
-                  <button
-                    type="submit"
+                  <ConfirmSubmitButton
+                    prompt="Disconnect the GitHub App from this organization?"
+                    confirmLabel="Disconnect"
                     className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-red-50/60 px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-100 transition-colors cursor-pointer"
                   >
                     <Unlink className="size-3" />
                     <span>Disconnect</span>
-                  </button>
+                  </ConfirmSubmitButton>
                 </form>
               </div>
             ) : (

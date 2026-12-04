@@ -2,7 +2,7 @@
 
 import { useId, useState } from "react";
 import { Lock, Search } from "lucide-react";
-import { inputCls } from "@/components/ActionForm";
+import { inputCls } from "@/components/form-styles";
 import type { InstallationRepo } from "@/lib/domain/github-repos";
 
 // Fields for addRepository when the org has a GitHub App installation: pick a repo instead of typing
