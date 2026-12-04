@@ -5,6 +5,8 @@ import { audit } from "@/lib/audit";
 import { resolveOAuthUser } from "@/lib/domain/auth";
 import { decrypt, encrypt } from "@/lib/crypto";
 import { appUrl } from "@/lib/config";
+import { clientIpFromRequest } from "@/lib/public-form";
+import { OAUTH_CALLBACK_LIMIT, OAUTH_CALLBACK_WINDOW_MS, rateLimitDb } from "@/lib/rate-limit";
 import { linkVerifiedGithub } from "@/lib/domain/github-link";
 import { oauthErrorCode, safeErrorTag } from "@/lib/log-safe";
 
@@ -56,6 +58,10 @@ export async function GET(req: NextRequest) {
   };
 
   try {
+    // Per-IP cap on callback attempts: each successful signup creates a workspace.
+    const ipLimit = await rateLimitDb(`oauth:github:ip:${clientIpFromRequest(req)}`, OAUTH_CALLBACK_LIMIT, OAUTH_CALLBACK_WINDOW_MS);
+    if (!ipLimit.ok) return fail("github_rate_limited");
+
     if (!code || !state) {
       return fail("github_state_invalid");
     }
