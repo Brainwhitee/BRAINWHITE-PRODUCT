@@ -22,7 +22,6 @@ import {
   type ModuleFacts,
 } from "./summarise";
 import { maxLlmModuleSummaries } from "../config";
-import { callAi } from "../ai";
 import { classifySyncError, describeErrorForLog } from "./sync-error";
 
 const sha1 = (s: string) => createHash("sha1").update(s).digest("hex");
