@@ -1,5 +1,5 @@
-import { describe, it, expect } from "vitest";
-import { runInTransaction, type TestTransactionClient } from "tests/setup";
+import { afterEach, describe, it, expect } from "vitest";
+import { runInTransaction, testDb, type TestTransactionClient } from "tests/setup";
 import {
   rateLimit,
   recordLoginFailure,
@@ -69,5 +69,53 @@ describe("Rate limiting", () => {
       expect(r1.ok).toBe(false);
       expect(r2.ok).toBe(true);
     });
+  });
+});
+
+// Concurrency cases run on the shared client, not inside one transaction: a single
+// interactive transaction serializes its queries and would hide the race.
+describe("Rate limiting under concurrency (real Postgres)", () => {
+  const run = Math.random().toString(36).slice(2, 10);
+  const keys: string[] = [];
+  const key = (tag: string) => {
+    const k = `test-conc-${run}-${tag}`;
+    keys.push(k);
+    return k;
+  };
+
+  afterEach(async () => {
+    await testDb.loginAttempt.deleteMany({ where: { key: { in: keys } } });
+    keys.length = 0;
+  });
+
+  it("20 parallel calls never let more than `limit` through", async () => {
+    const k = key("burst");
+    const results = await Promise.all(
+      Array.from({ length: 20 }, () => rateLimit(testDb, k, 5, 60 * 1000))
+    );
+    expect(results.filter((r) => r.ok)).toHaveLength(5);
+    const remaining = results.flatMap((r) => (r.ok ? [r.remaining] : [])).sort();
+    expect(remaining).toEqual([0, 1, 2, 3, 4]);
+    const row = await testDb.loginAttempt.findUniqueOrThrow({ where: { key: k } });
+    expect(row.failures).toBe(20);
+    expect(row.lockedUntil).not.toBeNull();
+  });
+
+  it("lockout triggers exactly at the threshold under concurrency", async () => {
+    const k = key("lock");
+    const locks = await Promise.all(
+      Array.from({ length: 5 }, () => recordLoginFailure(testDb, k, 5, 60 * 1000))
+    );
+    expect(locks.filter((l) => l !== null)).toHaveLength(1);
+    const row = await testDb.loginAttempt.findUniqueOrThrow({ where: { key: k } });
+    expect(row.failures).toBe(5);
+    expect(await isLockedOut(testDb, k)).not.toBeNull();
+
+    const more = await Promise.all(
+      Array.from({ length: 15 }, () => recordLoginFailure(testDb, k, 5, 60 * 1000))
+    );
+    expect(more.every((l) => l !== null)).toBe(true);
+    const after = await testDb.loginAttempt.findUniqueOrThrow({ where: { key: k } });
+    expect(after.failures).toBe(20);
   });
 });

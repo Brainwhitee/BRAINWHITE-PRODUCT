@@ -23,7 +23,11 @@ export const tokenize = queryTerms;
 const MAX_FILES = 300;
 const MAX_CHUNKS = 600;
 
-export async function retrieve(orgId: string, question: string, opts: { currentChunkId?: string | null; limit?: number } = {}): Promise<Snippet[]> {
+export async function retrieve(
+  orgId: string,
+  question: string,
+  opts: { currentChunkId?: string | null; limit?: number; handoutPathIds?: string[] } = {}
+): Promise<Snippet[]> {
   const tokens = tokenize(question);
   if (tokens.length === 0) return [];
   const pats = tokens.map((t) => `%${t}%`);
@@ -65,7 +69,14 @@ export async function retrieve(orgId: string, question: string, opts: { currentC
     meta.set(c.id, { n: 0, kind: "code", repoId: c.repoId, path: c.filePath, start: c.startLine, end: c.endLine, title: c.title, text: "", score: 0 });
   }
 
-  const handouts = await db.handout.findMany({ where: { orgId, extractedText: { not: "" } }, select: { id: true, filename: true, extractedText: true } });
+  const handouts = await db.handout.findMany({
+    where: {
+      orgId,
+      extractedText: { not: "" },
+      ...(opts.handoutPathIds ? { pathId: { in: opts.handoutPathIds } } : {}),
+    },
+    select: { id: true, filename: true, extractedText: true },
+  });
   for (const h of handouts) {
     const id = "handout:" + h.id;
     docs.push({ id, fileKey: id, path: h.filename, title: h.filename, summary: "", body: h.extractedText.slice(0, 6000) });
