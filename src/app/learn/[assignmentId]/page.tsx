@@ -32,8 +32,9 @@ export default async function Outline({ params }: { params: Promise<{ assignment
               return (
                 <li key={i.id} className="flex items-center justify-between py-2">
                   <Link href={`/learn/${a.id}/${i.id}`} className="hover:underline">
-                    {done ? "✅" : "⬜"} {i.title}
-                    {c?.status === "UPDATED" && <span className="ml-2 rounded bg-amber-100 px-1.5 text-xs text-amber-800">code changed</span>}
+                    {i.title}
+                    {done && <span className="ml-2 text-xs text-slate-500">done</span>}
+                    {c?.status === "UPDATED" && <span className="ml-2 text-xs font-semibold text-slate-950">code changed</span>}
                   </Link>
                   <span className="text-xs text-slate-500">
                     {c ? `~${c.estMinutes} min · ` : ""}{i.mandatory ? "mandatory" : "optional"}

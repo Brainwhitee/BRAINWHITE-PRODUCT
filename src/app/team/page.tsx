@@ -72,7 +72,7 @@ export default async function Team() {
 
         <div className="overflow-x-auto">
           <table className="w-full text-left text-sm">
-            <thead className="bg-slate-50/80 text-[11px] font-bold uppercase tracking-wider text-slate-500 border-b border-slate-100">
+            <thead className="bg-slate-50/80 text-xs font-bold uppercase tracking-wider text-slate-500 border-b border-slate-100">
               <tr>
                 <th className="px-4 py-3.5">Member</th>
                 <th className="px-4 py-3.5">Email</th>
@@ -144,7 +144,7 @@ export default async function Team() {
                     {can(me.role, "members:deactivate") && m.role !== "OWNER" && m.id !== me.id && (
                       <form action={deactivateMember}>
                         <input type="hidden" name="id" value={m.id} />
-                        {m.status === "ACTIVE" ? (
+{m.status === "ACTIVE" ? (
                           <ConfirmSubmitButton
                             prompt={`Deactivate ${m.name}? They can no longer sign in.`}
                             confirmLabel="Deactivate"
@@ -153,7 +153,7 @@ export default async function Team() {
                             Deactivate
                           </ConfirmSubmitButton>
                         ) : (
-                          <button className="text-xs font-semibold hover:underline cursor-pointer text-emerald-700">
+                          <button className="text-xs font-semibold hover:underline cursor-pointer text-slate-950">
                             Reactivate
                           </button>
                         )}
@@ -178,7 +178,7 @@ export default async function Team() {
 
         <div className="overflow-x-auto">
           <table className="w-full text-left text-sm">
-            <thead className="bg-slate-50/80 text-[11px] font-bold uppercase tracking-wider text-slate-500 border-b border-slate-100">
+            <thead className="bg-slate-50/80 text-xs font-bold uppercase tracking-wider text-slate-500 border-b border-slate-100">
               <tr>
                 <th className="px-4 py-3.5">Email</th>
                 <th className="px-4 py-3.5">Assigned Role</th>
