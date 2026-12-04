@@ -8,8 +8,9 @@ import { storageConfig } from "@/lib/config";
 // Files are never served directly: /api/handouts/[id] checks authz, then streams the bytes from here.
 // Keys are "<orgId>/<uuid>"; the uuid makes them unguessable and the prefix keeps them org-scoped.
 
+export { ALLOWED_EXT } from "@/lib/file-types";
+
 export const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
-export const ALLOWED_EXT = new Set(["pdf", "docx", "pptx", "png", "jpg", "jpeg", "txt", "md"]);
 export const STORAGE_NOT_CONFIGURED = "File storage is not configured";
 
 export type StorageErrorCode = "not_configured" | "not_found" | "bad_key" | "unavailable";
@@ -133,4 +134,12 @@ export async function openFile(orgId: string, key: string): Promise<ReadableStre
 export async function deleteFile(orgId: string, key: string): Promise<void> {
   assertKey(orgId, key);
   await driver().delete(key);
+}
+
+// Compatibility for callers that read an already validated local key. New code should use openFile,
+// which also binds the key to the owning org and works with remote drivers.
+export async function readFile(key: string): Promise<Buffer> {
+  const [orgId] = key.split("/");
+  assertKey(orgId, key);
+  return fs.readFile(localPath(key));
 }

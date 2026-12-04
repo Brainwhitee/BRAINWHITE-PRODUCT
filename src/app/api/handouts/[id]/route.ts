@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getUser } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { openFile, StorageError } from "@/lib/storage";
+import { handoutResponseHeaders } from "@/lib/file-types";
 
 // Private files: only members of the owning org can fetch. Candidates must have the path assigned.
 export async function GET(_: Request, { params }: { params: Promise<{ id: string }> }) {
@@ -25,11 +26,6 @@ export async function GET(_: Request, { params }: { params: Promise<{ id: string
     if (e.code === "not_configured" || e.code === "unavailable") return new NextResponse(e.message, { status: 503 });
     return new NextResponse("File not found", { status: 404 });
   }
-  return new NextResponse(body, {
-    headers: {
-      "Content-Type": h.mime,
-      "Content-Disposition": `inline; filename="${encodeURIComponent(h.filename)}"`,
-      "X-Content-Type-Options": "nosniff",
-    },
-  });
+  // Derive the type and disposition from the validated filename, never the client-supplied stored MIME.
+  return new NextResponse(body, { headers: handoutResponseHeaders(h.filename) });
 }
