@@ -102,6 +102,17 @@ export function repoImportLimits(): RepoImportLimits {
 
 // ---------- Optional integrations (visible "not configured" states, never faked) ----------
 
+// OSS contributor mode (docs/plans/2026-12-02-v2-plan-revised.md section 5). Off unless OSS_MODE_ENABLED is
+// "true"; unset, empty or "false" means off. Any other value throws so a typo never silently enables or
+// disables the shared public read path.
+const ossModeSchema = z.enum(["true", "false"]).default("false");
+export function isOssModeEnabled(): boolean {
+  const raw = (process.env.OSS_MODE_ENABLED ?? "").trim().toLowerCase();
+  const parsed = ossModeSchema.safeParse(raw === "" ? undefined : raw);
+  if (!parsed.success) throw new Error('OSS_MODE_ENABLED must be "true" or "false"');
+  return parsed.data === "true";
+}
+
 export const isEmailConfigured = () => Boolean(process.env.RESEND_API_KEY);
 export const isGoogleOAuthConfigured = () =>
   Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET);
