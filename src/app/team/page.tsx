@@ -2,6 +2,7 @@ import { CopyInviteButton } from "@/components/CopyInviteButton";
 import { requirePermission } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { can } from "@/lib/rbac";
+import { roleLabel } from "@/lib/role-label";
 import { Shell } from "@/components/Shell";
 import { ActionForm } from "@/components/ActionForm";
 import { inputCls } from "@/components/form-styles";
@@ -53,7 +54,7 @@ export default async function Team() {
               required
             />
             <select name="role" className={inputCls + " !w-44"} defaultValue="CANDIDATE">
-              <option value="CANDIDATE">Candidate</option>
+              <option value="CANDIDATE">Learner</option>
               <option value="MENTOR">Mentor</option>
               <option value="MANAGER">Manager</option>
             </select>
@@ -111,17 +112,17 @@ export default async function Team() {
                           defaultValue={m.role}
                           className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-semibold text-slate-800"
                         >
-                          <option value="MANAGER">MANAGER</option>
-                          <option value="MENTOR">MENTOR</option>
-                          <option value="CANDIDATE">CANDIDATE</option>
+                          <option value="MANAGER">Manager</option>
+                          <option value="MENTOR">Mentor</option>
+                          <option value="CANDIDATE">Learner</option>
                         </select>
                         <button className="text-xs font-bold text-black hover:underline cursor-pointer">
                           Update
                         </button>
                       </form>
                     ) : (
-                      <span className="text-xs text-slate-500 font-medium capitalize">
-                        {m.role.toLowerCase()}
+                      <span className="text-xs text-slate-500 font-medium">
+                        {roleLabel(m.role)}
                       </span>
                     )}
                   </td>
@@ -200,8 +201,8 @@ export default async function Team() {
                     <tr key={i.id} className="hover:bg-slate-50/60 transition-colors">
                       <td className="px-4 py-3 font-mono text-xs text-slate-800">{i.email}</td>
                       <td className="px-4 py-3">
-                        <span className="text-xs text-slate-500 font-medium capitalize">
-                          {i.role.toLowerCase()}
+                        <span className="text-xs text-slate-500 font-medium">
+                          {roleLabel(i.role)}
                         </span>
                       </td>
                       <td className="px-4 py-3">
