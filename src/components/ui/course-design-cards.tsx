@@ -2,6 +2,7 @@
 
 import React from 'react';
 import Link from 'next/link';
+import { initials } from '@/lib/initials';
 
 // Define the type for the card data
 export interface CardData {
@@ -10,12 +11,15 @@ export interface CardData {
   date: string;
   title: string;
   description: string;
-  progressPercent: string;
-  progressValue: string;
+  // Omit progressPercent to hide the bar when there is no real value to show.
+  progressPercent?: string;
+  progressValue?: string;
   imgSrc1?: string;
   imgAlt1?: string;
   imgSrc2?: string;
   imgAlt2?: string;
+  // Real people shown in the footer: their avatar image, or their initials when there is none.
+  people?: { name: string; imgSrc?: string }[];
   countdownText: string;
   href?: string;
   onAddClick?: () => void;
@@ -55,6 +59,7 @@ export const Card: React.FC<CardProps> = ({ data, className = "", onClick }) => 
     imgAlt1,
     imgSrc2,
     imgAlt2,
+    people = [],
     countdownText,
     href,
     onAddClick,
@@ -62,12 +67,7 @@ export const Card: React.FC<CardProps> = ({ data, className = "", onClick }) => 
     onMenuClick,
   } = data;
 
-  // Resolve numeric percentage for inline width style fallback if needed
-  const numericPercent = progressPercent
-    ? progressPercent.replace("%", "").trim()
-    : progressValue
-    ? progressValue.replace("%", "").trim()
-    : "0";
+  const numericPercent = progressPercent ? progressPercent.replace("%", "").trim() : null;
 
   return (
     <div
@@ -103,19 +103,25 @@ export const Card: React.FC<CardProps> = ({ data, className = "", onClick }) => 
           <h3>{title}</h3>
         )}
         <p>{description}</p>
-        <div className="progress">
-          <span>Progress</span>
-          <div className="progress-bar">
-            <span
-              className="progress-fill"
-              style={{ width: `${numericPercent}%` }}
+        {numericPercent !== null ? (
+          <div className="progress">
+            <span>Progress</span>
+            <div
+              className="progress-bar"
+              role="progressbar"
               aria-valuenow={Number(numericPercent)}
               aria-valuemin={0}
               aria-valuemax={100}
-            />
+            >
+              <span className="progress-fill" style={{ width: `${numericPercent}%` }} />
+            </div>
+            {progressValue && <span>{progressValue}</span>}
           </div>
-          <span>{progressValue}</span>
-        </div>
+        ) : progressValue ? (
+          <div className="progress">
+            <span>{progressValue}</span>
+          </div>
+        ) : null}
       </div>
 
       <div className="card-footer">
@@ -130,6 +136,20 @@ export const Card: React.FC<CardProps> = ({ data, className = "", onClick }) => 
               <img src={imgSrc2} alt={imgAlt2 || 'user avatar'} />
             </li>
           )}
+          {people.map((person, i) => (
+            <li key={`${person.name}-${i}`} title={person.name}>
+              {person.imgSrc ? (
+                <img src={person.imgSrc} alt={person.name} />
+              ) : (
+                <span
+                  aria-label={person.name}
+                  className="flex w-8 h-8 items-center justify-center rounded-full border-2 border-slate-950 bg-slate-700 text-xs font-semibold text-white"
+                >
+                  {initials(person.name)}
+                </span>
+              )}
+            </li>
+          ))}
           <li>
             {href ? (
               <Link
