@@ -9,12 +9,15 @@ import { db } from "@/lib/db";
 import type { DbClient } from "@/lib/db";
 import { createSession, destroySession, homeFor, requirePermission, requireUser } from "@/lib/auth";
 import { encrypt, newToken, sha256 } from "@/lib/crypto";
-import { appUrl } from "@/lib/config";
+import { appUrl, isEmailConfigured } from "@/lib/config";
+import { EMAIL_NOT_CONFIGURED_MESSAGE } from "@/lib/verification-banner";
 import { audit } from "@/lib/audit";
 import { notify, sendEmail } from "@/lib/mailer";
 import { rateLimitDb } from "@/lib/rate-limit";
 import { syncRepository } from "@/lib/analyser/pipeline";
 import { createAssignment } from "@/lib/domain/assign";
+import { findInstallationRepo, listInstallationRepos, repoFullNameSchema } from "@/lib/domain/github-repos";
+import { candidateLandingPath } from "@/lib/domain/github-gate";
 import { parseGithubRepo } from "@/lib/github-repo";
 import { rotateInviteToken } from "@/lib/domain/invitations";
 import {
@@ -26,7 +29,7 @@ import {
   verifyEmailWithToken,
 } from "@/lib/domain/auth";
 
-export type FormState = { error?: string; success?: boolean; home?: string; emailSent?: boolean; message?: string } | undefined;
+export type FormState = { error?: string; success?: boolean; home?: string; emailSent?: boolean; message?: string; inviteLink?: string } | undefined;
 
 // Best-effort client IP for rate limiting (proxy headers first).
 async function clientIp(): Promise<string> {
@@ -100,8 +103,9 @@ export async function verifyEmailAction(token: string): Promise<FormState> {
 
 export async function resendVerificationAction(): Promise<FormState> {
   const me = await requireUser();
+  if (!isEmailConfigured()) return { error: EMAIL_NOT_CONFIGURED_MESSAGE };
   const sent = await issueEmailVerification(db, me.id);
-  if (!sent) return { error: "Verification email is not available. Add a Resend key or you are already verified." };
+  if (!sent) return { error: "Your email address is already verified." };
   return { success: true, emailSent: true };
 }
 
@@ -239,7 +243,7 @@ export async function acceptInvite(token: string, _: FormState, fd: FormData): P
   await audit(inv.orgId, user.id, "invite.accepted", inv.email);
   await notify(inv.invitedBy, "Invite accepted", `${name} (${inv.email}) joined.`);
   await createSession(user.id);
-  redirect(inv.role === "CANDIDATE" ? "/connect-github" : "/dashboard");
+  redirect(inv.role === "CANDIDATE" ? candidateLandingPath() : "/dashboard");
 }
 
 // ---------- Members ----------
@@ -280,9 +284,23 @@ export async function addRepository(_: FormState, fd: FormData): Promise<FormSta
     .safeParse({ ...Object.fromEntries(fd), branch: String(fd.get("branch") || "main") });
   if (!p.success) return { error: "Fill in project name, source and location" };
   const { projectName, source, branch } = p.data;
-  const location = p.data.location.trim();
+  let location = p.data.location.trim();
   if (source === "github" && !parseGithubRepo(location)) return { error: "GitHub location must look like owner/name" };
   if (source === "local" && process.env.ALLOW_LOCAL_REPOS !== "true") return { error: "Local folders are disabled on this server" };
+  if (source === "github") {
+    const fullName = repoFullNameSchema.safeParse(location);
+    if (!fullName.success) return { error: "Enter the repository as owner/name" };
+    location = fullName.data;
+    const org = await db.organisation.findUniqueOrThrow({ where: { id: me.orgId }, select: { githubInstallationId: true } });
+    if (org.githubInstallationId) {
+      // Re-check against GitHub: the picker list on the page is only a convenience.
+      const listed = await listInstallationRepos(org.githubInstallationId);
+      if (!listed.ok) return { error: "Could not load your GitHub repositories. Try again in a minute." };
+      const match = findInstallationRepo(listed.repos, location);
+      if (!match) return { error: "That repository is not part of your GitHub App installation. Add it in the GitHub installation settings." };
+      location = match.fullName;
+    }
+  }
 
   let project = await db.project.findFirst({ where: { orgId: me.orgId, name: projectName } });
   project ??= await db.project.create({ data: { orgId: me.orgId, name: projectName } });

@@ -10,6 +10,7 @@ import { createAssignment } from "@/lib/domain/assign";
 import { orgMentorOrNull } from "@/lib/domain/org-refs";
 import { newToken, sha256 } from "@/lib/crypto";
 import { sendEmail } from "@/lib/mailer";
+import { appUrl } from "@/lib/config";
 import { MAX_UPLOAD_BYTES, saveFile } from "@/lib/storage";
 import { ALLOWED_EXT, detectHandoutType, extOf } from "@/lib/file-types";
 import { sectionNote, suggestPath } from "@/lib/domain/path-suggest";
@@ -231,20 +232,31 @@ export async function assignPath(_: FormState, fd: FormData): Promise<FormState>
   const user = await db.user.findFirst({ where: { email, orgId: me.orgId } });
   if (user) {
     await createAssignment({ orgId: me.orgId, userId: user.id, pathId: path.id, startDate, mentorId, assignerName: me.name, message });
-  } else {
-    if (await db.user.findUnique({ where: { email } })) return { error: "We could not assign this path to that email address. Use a different address or contact support." };
-    const token = newToken();
-    await db.invitation.create({
-      data: {
-        orgId: me.orgId, email, role: "CANDIDATE", invitedBy: me.id, pathId: path.id, startDate,
-        tokenHash: sha256(token), expiresAt: new Date(Date.now() + 7 * 86400_000),
-      },
-    });
-    await sendEmail(
-      me.orgId, email, `${me.name} invited you to onboard at ${me.org.name}`,
-      `You have been assigned "${path.title}", starting ${startDate.toDateString()}.\n${message}\n\nSign up: ${process.env.APP_URL}/invite/${token}`,
-    );
+    await audit(me.orgId, me.id, "path.assigned", `${path.id}:${email}`);
+    revalidatePath(`/paths/${path.id}`);
+    return { success: true, message: `Assigned "${path.title}" to ${email}.` };
   }
+  if (await db.user.findUnique({ where: { email } })) return { error: "We could not assign this path to that email address. Use a different address or contact support." };
+  const token = newToken();
+  await db.invitation.create({
+    data: {
+      orgId: me.orgId, email, role: "CANDIDATE", invitedBy: me.id, pathId: path.id, startDate,
+      tokenHash: sha256(token), expiresAt: new Date(Date.now() + 7 * 86400_000),
+    },
+  });
+  const link = `${appUrl()}/invite/${token}`;
+  const { sent: emailSent } = await sendEmail(
+    me.orgId, email, `${me.name} invited you to onboard at ${me.org.name}`,
+    `You have been assigned "${path.title}", starting ${startDate.toDateString()}.\n${message}\n\nSign up: ${link}`,
+  );
   await audit(me.orgId, me.id, "path.assigned", `${path.id}:${email}`);
   revalidatePath(`/paths/${path.id}`);
+  if (emailSent) return { success: true, emailSent, message: `Invitation sent to ${email}. The path starts when they accept.` };
+  // Only the token hash is stored, so this response is the one time the manager can see the raw link.
+  return {
+    success: true,
+    emailSent,
+    inviteLink: link,
+    message: `The invitation email was not sent. Copy this link and send it to ${email}. It is shown only once and expires in 7 days.`,
+  };
 }

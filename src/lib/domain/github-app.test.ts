@@ -79,8 +79,9 @@ describe("loadSource without a token", () => {
       return new Response("not found", { status: 404 });
     });
     await expect(loadSource("github", "acme/private", "main", null)).rejects.toThrow(/No GitHub access is connected/);
-    expect(seen).toHaveLength(1);
-    expect(seen[0].Authorization).toBeUndefined();
+    // Both the size preflight and the tarball request must stay unauthenticated.
+    expect(seen).toHaveLength(2);
+    expect(seen.every((headers) => headers.Authorization === undefined)).toBe(true);
   });
 
   it("sends the supplied tenant token", async () => {

@@ -20,6 +20,7 @@ import { POST as login } from "@/app/api/auth/login/route";
 import { POST as signup } from "@/app/api/auth/signup/route";
 import { POST as forgot } from "@/app/api/auth/forgot-password/route";
 import { POST as reset } from "@/app/api/auth/reset-password/route";
+import { POST as slidesCreate } from "@/app/api/slides/route";
 import { GET as slidesGetOne, PATCH as slidesPatch } from "@/app/api/slides/[id]/route";
 import { POST as diagrams } from "@/app/api/diagrams/route";
 
@@ -89,9 +90,12 @@ describe("API routes return generic messages on unexpected errors", () => {
   it("slides: malformed JSON is an expected validation failure", async () => {
     await loggedInUser();
     const params = { params: Promise.resolve({ id: randomUUID() }) };
-    const res = await slidesPatch(malformed("/api/slides/x", "PATCH"), params);
-    expect(res.status).toBe(400);
-    expect(await res.json()).toEqual({ error: "Invalid request." });
+    const patchRes = await slidesPatch(malformed("/api/slides/x", "PATCH"), params);
+    expect(patchRes.status).toBe(400);
+    expect(await patchRes.json()).toEqual({ error: "Invalid request." });
+    const createRes = await slidesCreate(malformed("/api/slides"));
+    expect(createRes.status).toBe(400);
+    expect(await createRes.json()).toEqual({ error: "Invalid request." });
   });
 
   it("slides: corrupt stored data returns a generic 500", async () => {
@@ -105,7 +109,6 @@ describe("API routes return generic messages on unexpected errors", () => {
       "Something went wrong. Please try again.",
     );
   });
-
 
   it("diagrams (authenticated)", async () => {
     await loggedInUser();

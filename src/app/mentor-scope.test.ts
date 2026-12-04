@@ -60,6 +60,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
+  vi.unstubAllEnvs();
   await testDb.session.deleteMany({ where: { user: { orgId: { in: orgIds } } } });
   await testDb.organisation.deleteMany({ where: { id: { in: orgIds.splice(0) } } });
 });
@@ -155,6 +156,8 @@ describe("acceptInvite is all-or-nothing", () => {
   }
 
   it("creates user, accepts the invitation and assigns the path", async () => {
+    vi.stubEnv("GITHUB_CLIENT_ID", "test-client-id");
+    vi.stubEnv("GITHUB_CLIENT_SECRET", "test-client-secret");
     const a = await makeOrg("a");
     const email = `ok-${run}@example.test`;
     const { token, inv } = await invite(a, a.path.id, email);
@@ -214,7 +217,9 @@ describe("assignPath does not reveal accounts in other organisations", () => {
     const a = await makeOrg("a");
     await loginAs(a.owner.id);
     const email = `new-${run}@example.test`;
-    expect(await assignPath(undefined, form(a, email))).toBeUndefined();
+    const res = await assignPath(undefined, form(a, email));
+    expect(res).toMatchObject({ success: true, emailSent: false });
+    expect(res?.inviteLink).toContain("/invite/");
     expect(await testDb.invitation.findFirst({ where: { orgId: a.org.id, email, pathId: a.path.id } })).not.toBeNull();
   });
 
@@ -222,7 +227,9 @@ describe("assignPath does not reveal accounts in other organisations", () => {
     const a = await makeOrg("a");
     const candidate = await a.mk("CANDIDATE");
     await loginAs(a.owner.id);
-    expect(await assignPath(undefined, form(a, candidate.email))).toBeUndefined();
+    const res = await assignPath(undefined, form(a, candidate.email));
+    expect(res).toMatchObject({ success: true });
+    expect(res?.message).toContain(candidate.email);
     expect(await testDb.assignment.count({ where: { userId: candidate.id, pathId: a.path.id } })).toBe(1);
   });
 

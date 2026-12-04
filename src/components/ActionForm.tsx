@@ -1,7 +1,40 @@
 "use client";
 
-import { useActionState, useEffect, useRef } from "react";
+import { useActionState, useEffect, useRef, useState } from "react";
 import type { FormState } from "@/app/actions";
+
+// Read-only link with a copy button. Falls back to selecting the text when the clipboard API is unavailable.
+function CopyLink({ link }: { link: string }) {
+  const ref = useRef<HTMLInputElement>(null);
+  const [status, setStatus] = useState<"idle" | "copied" | "manual">("idle");
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(link);
+      setStatus("copied");
+    } catch {
+      ref.current?.select();
+      setStatus("manual");
+    }
+  };
+  return (
+    <div className="space-y-1">
+      <div className="flex gap-2">
+        <input
+          ref={ref}
+          readOnly
+          value={link}
+          aria-label="Invitation link"
+          onFocus={(e) => e.currentTarget.select()}
+          className={`${inputCls} font-mono text-xs`}
+        />
+        <button type="button" onClick={copy} className="shrink-0 rounded-md border border-slate-300 px-3 py-2 text-sm text-slate-900 hover:bg-slate-50 cursor-pointer">
+          {status === "copied" ? "Copied" : "Copy"}
+        </button>
+      </div>
+      {status === "manual" && <p className="text-xs text-slate-500">Copying is blocked in this browser. The link is selected: press Ctrl+C or Cmd+C.</p>}
+    </div>
+  );
+}
 
 export const inputCls =
   "w-full rounded-md border border-slate-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none";
@@ -52,6 +85,7 @@ export function ActionForm({
           {state.message}
         </p>
       )}
+      {state?.inviteLink && <CopyLink key={state.inviteLink} link={state.inviteLink} />}
       <button className={btnCls} disabled={pending}>
         {pending ? "Working…" : submit}
       </button>

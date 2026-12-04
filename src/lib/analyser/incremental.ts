@@ -200,7 +200,6 @@ async function runIncremental(repo: RepoRow & { lastSyncedSha: string | null }, 
     const sha = repo.source === "local" ? sha1(allFiles.map((f) => f.path + f.contentHash).sort().join("")) : change.after ?? repo.lastSyncedSha;
     for (const c of changed) {
       const syms = parsed.get(c.path)?.symbols ?? [];
-      const lines = c.content.split("\n");
       const prevChunks = new Map((await db.chunk.findMany({ where: { repoId, filePath: c.path } })).map((k) => [k.id, k]));
       const seen = new Set<string>();
       for (const d of buildChunks(repoId, c.path, c.content, syms)) {
@@ -208,8 +207,7 @@ async function runIncremental(repo: RepoRow & { lastSyncedSha: string | null }, 
         const prev = prevChunks.get(d.id);
         const inside = syms.filter((s) => s.startLine >= d.startLine && s.endLine <= d.endLine);
         const doc = inside.find((s) => s.doc)?.doc ?? "";
-        const codeSnippet = lines.slice(d.startLine - 1, d.endLine).join("\n");
-        const summary = heuristicChunk(c.path, d.title, doc, inside.map((s) => s.kind), d.endLine - d.startLine + 1, c.lang, inside, codeSnippet);
+        const summary = heuristicChunk(c.path, d.title, doc, d.endLine - d.startLine + 1, c.lang, inside);
         const didChange = prev ? prev.contentHash !== d.contentHash : false;
         const base = {
           moduleId: c.row.moduleId!, repoId, title: d.title, filePath: c.path, startLine: d.startLine, endLine: d.endLine,

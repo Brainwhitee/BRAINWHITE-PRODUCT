@@ -3,6 +3,7 @@ import fs from "fs/promises";
 import { createHash } from "crypto";
 import { db } from "../db";
 import { loadSource } from "./source";
+import { repoImportLimits } from "../config";
 import { languageOf, makeFilter } from "./filter";
 import { redactSecrets } from "./secrets";
 import { isParsable, parseSource } from "./parse";
@@ -17,9 +18,11 @@ import {
   llmEnabled,
   newStats,
   summariseRollup,
-  buildConceptualModuleSummary,
+  moduleFactSummary,
+  summariseModules,
+  type ModuleFacts,
 } from "./summarise";
-import { callAi } from "../ai";
+import { maxLlmModuleSummaries } from "../config";
 import { classifySyncError, describeErrorForLog } from "./sync-error";
 
 const sha1 = (s: string) => createHash("sha1").update(s).digest("hex");
@@ -78,9 +81,17 @@ export async function syncRepository(repoId: string): Promise<string> {
     let skipped = 0;
     let redactions = 0;
     const redactionsByFile = new Map<string, number>();
+    // Index at most maxFiles files; path order keeps the same subset across syncs. Extra files make the index partial.
+    const { maxFiles } = repoImportLimits();
+    let overCap = 0;
 
-    for (const f of src.files) {
+    for (const f of [...src.files].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))) {
       if (filter(f.path, f.size)) {
+        skipped++;
+        continue;
+      }
+      if (loaded.length >= maxFiles) {
+        overCap++;
         skipped++;
         continue;
       }
@@ -222,24 +233,13 @@ export async function syncRepository(repoId: string): Promise<string> {
 
     for (const l of loaded) {
       const syms = symbolsByFile.get(l.path)?.symbols ?? [];
-      const lines = l.content.split("\n");
       const chunks = buildChunks(repoId, l.path, l.content, syms);
 
       for (const d of chunks) {
         seenChunkIds.add(d.id);
         const inside = syms.filter((s) => s.startLine >= d.startLine && s.endLine <= d.endLine);
         const doc = inside.find((s) => s.doc)?.doc ?? "";
-        const codeSnippet = lines.slice(d.startLine - 1, d.endLine).join("\n");
-        const conceptualSummary = heuristicChunk(
-          l.path,
-          d.title,
-          doc,
-          inside.map((s) => s.kind),
-          d.endLine - d.startLine + 1,
-          l.lang,
-          inside,
-          codeSnippet
-        );
+        const conceptualSummary = heuristicChunk(l.path, d.title, doc, d.endLine - d.startLine + 1, l.lang, inside);
 
         allChunks.push({
           id: d.id,
@@ -321,53 +321,44 @@ export async function syncRepository(repoId: string): Promise<string> {
     const symEdges = buildSymbolEdges(facts, resolve).map((e) => ({ repoId, ...e }));
     for (let i = 0; i < symEdges.length; i += 2000) await db.graphEdge.createMany({ data: symEdges.slice(i, i + 2000) });
 
-    // ---- 7. Synthesize Module & Repository Architectural Profiles with AI support ----
+    // ---- 7. Module & repository summaries: facts from the graph; AI text (grounded in the same facts) for the top modules ----
     await progress("Generating architectural blueprint");
     const stats = newStats();
-    const modules = await db.module.findMany({ where: { repoId }, include: { files: true } });
+    const modules = await db.module.findMany({ where: { repoId }, include: { files: { select: { path: true, language: true } } } });
+    const inboundByFile = new Map<string, number>();
+    for (const tos of fileGraph.values()) for (const t of tos) inboundByFile.set(t, (inboundByFile.get(t) ?? 0) + 1);
+    const modPathById = new Map([...modIds].map(([p, id]) => [id, p]));
+    const dependsOn = new Map<string, string[]>();
+    const usedBy = new Map<string, string[]>();
+    for (const k of modEdges) {
+      const [a, b] = k.split("|");
+      dependsOn.set(a, [...(dependsOn.get(a) ?? []), modPathById.get(b) ?? b]);
+      usedBy.set(b, [...(usedBy.get(b) ?? []), modPathById.get(a) ?? a]);
+    }
+    const moduleFacts: ModuleFacts[] = modules.map((m) => {
+      const files = m.files
+        .map((f) => ({ path: f.path, language: f.language, inbound: inboundByFile.get(f.path) ?? 0 }))
+        .sort((x, y) => y.inbound - x.inbound || x.path.localeCompare(y.path));
+      return {
+        name: m.name,
+        path: m.path,
+        files,
+        symbols: files.flatMap((f) =>
+          (symIdsByFile.get(f.path) ?? []).filter((s) => s.depth === 0).map((s) => ({ name: s.name, kind: s.kind })),
+        ),
+        dependsOn: (dependsOn.get(m.id) ?? []).sort(),
+        usedBy: (usedBy.get(m.id) ?? []).sort(),
+      };
+    });
+    // one call is kept back for the repository summary below
+    const aiModuleSummaries = await summariseModules(moduleFacts, stats, Math.min(maxLlmModuleSummaries(), stats.budget - 1));
     const modSummaries: string[] = [];
 
-    for (const m of modules) {
-      const topFiles = m.files.slice(0, 5).map((f) => f.path.split("/").pop()).join(", ");
-      const modSummary = buildConceptualModuleSummary(m.name, m.path, m.files.length, topFiles);
-      await db.module.update({
-        where: { id: m.id },
-        data: {
-          summary: modSummary,
-          description: modSummary.split("—")[0].trim(),
-        },
-      });
-      modSummaries.push(modSummary);
-    }
-
-    // If an AI provider (NVIDIA, Groq, Gemini) is configured, enrich the top modules with AI summaries
-    if (llmEnabled()) {
-      for (const m of modules.slice(0, 3)) {
-        try {
-          const aiResult = await callAi({
-            task: "summary",
-            messages: [
-              {
-                role: "system",
-                content:
-                  "Explain this module's architectural role and problem solved to a new engineer in 2 concise sentences.",
-              },
-              {
-                role: "user",
-                content: `Module: ${m.name}\nPath: ${m.path}\nFiles: ${m.files.slice(0, 8).map((f) => f.path).join(", ")}`,
-              },
-            ],
-            maxTokens: 140,
-            timeoutMs: 6000,
-          });
-          if (aiResult.text) {
-            stats.calls++;
-            await db.module.update({ where: { id: m.id }, data: { summary: aiResult.text } });
-          }
-        } catch {
-          // Keep rich heuristic if AI call times out
-        }
-      }
+    for (const [i, m] of modules.entries()) {
+      const facts = moduleFactSummary(moduleFacts[i]);
+      const summary = aiModuleSummaries.get(m.path) ?? facts.summary;
+      await db.module.update({ where: { id: m.id }, data: { summary, description: facts.description } });
+      modSummaries.push(`${m.path}: ${summary}`);
     }
 
     const langCount: Record<string, number> = {};
@@ -406,7 +397,7 @@ export async function syncRepository(repoId: string): Promise<string> {
         finishedAt: new Date(),
         sha,
         filesParsed: parsed,
-        progress: `Done. Imports: ${importStats.internal} internal resolved, ${importStats.unresolved} unresolved, ${importStats.external} external`,
+        progress: `Done. ${overCap ? `Partial index: ${loaded.length} of ${loaded.length + overCap} files indexed (limit ${maxFiles}). ` : ""}Imports: ${importStats.internal} internal resolved, ${importStats.unresolved} unresolved, ${importStats.external} external`,
         summariesGenerated: stats.calls,
         importsResolved: importStats.internal,
         importsUnresolved: importStats.unresolved,

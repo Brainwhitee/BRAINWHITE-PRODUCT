@@ -4,7 +4,8 @@ import { db } from "@/lib/db";
 import { can } from "@/lib/rbac";
 import { Shell } from "@/components/Shell";
 import { ActionForm, inputCls } from "@/components/ActionForm";
-import { createTask } from "./actions";
+import { isOrgGithubConnected } from "@/lib/domain/github-connected";
+import { assignTask, createTask } from "./actions";
 import { CheckSquare, Plus, GitPullRequest, Calendar, Clock, GitBranch } from "lucide-react";
 
 const COLS = ["NOT_STARTED", "IN_PROGRESS", "IN_REVIEW", "CHANGES_REQUESTED", "BLOCKED", "DONE"];
@@ -94,7 +95,7 @@ export default async function Tasks({ searchParams }: { searchParams: Promise<{ 
   }
 
   const manage = can(me.role, "paths:manage");
-  const [tasks, paths, repos, staff, usersList] = await Promise.all([
+  const [tasks, paths, repos, staff, usersList, activeAssignments] = await Promise.all([
     db.task.findMany({
       where: { orgId: me.orgId, ...(sp.path ? { pathId: sp.path } : {}) },
       include: { path: true, assignments: { include: { assignment: true } } },
@@ -104,10 +105,15 @@ export default async function Tasks({ searchParams }: { searchParams: Promise<{ 
     db.repository.findMany({ where: { orgId: me.orgId } }),
     db.user.findMany({ where: { orgId: me.orgId, role: { in: ["OWNER", "MANAGER", "MENTOR"] } } }),
     db.user.findMany({ where: { orgId: me.orgId } }),
+    manage
+      ? db.assignment.findMany({ where: { orgId: me.orgId, status: "ACTIVE" }, include: { path: { select: { title: true } } }, orderBy: { createdAt: "asc" } })
+      : Promise.resolve([]),
   ]);
   const people = new Map(usersList.map((u) => [u.id, u.name]));
-  const org = await db.organisation.findUnique({ where: { id: me.orgId }, select: { githubInstallationId: true, githubTokenEnc: true } });
-  const githubConnected = Boolean(org?.githubInstallationId || org?.githubTokenEnc || process.env.GITHUB_TOKEN);
+// Assignable = active assignments of active candidates; the server action re-checks all of this.
+  const activeCandidates = new Set(usersList.filter((u) => u.role === "CANDIDATE" && u.status === "ACTIVE").map((u) => u.id));
+  const assignable = activeAssignments.filter((a) => activeCandidates.has(a.userId));
+  const githubConnected = await isOrgGithubConnected(me.orgId);
 
   return (
     <Shell user={me}>
@@ -257,6 +263,24 @@ export default async function Tasks({ searchParams }: { searchParams: Promise<{ 
                   <li className="text-slate-400 text-xs italic">Not assigned to any cohort member yet.</li>
                 )}
               </ul>
+              {manage && (() => {
+                const taken = new Set(t.assignments.map((a) => a.assignment.userId));
+                const options = assignable.filter((a) => !taken.has(a.userId));
+                if (options.length === 0) return null;
+                return (
+                  <ActionForm action={assignTask} submit="Assign" className="mt-3 flex flex-wrap items-center gap-2">
+                    <input type="hidden" name="taskId" value={t.id} />
+                    <select name="assignmentId" className={inputCls + " sm:max-w-xs"} aria-label="Assign to" defaultValue="" required>
+                      <option value="" disabled>Assign to…</option>
+                      {options.map((a) => (
+                        <option key={a.id} value={a.id}>
+                          {people.get(a.userId)} ({a.path.title})
+                        </option>
+                      ))}
+                    </select>
+                  </ActionForm>
+                );
+              })()}
             </div>
           </div>
         ))}

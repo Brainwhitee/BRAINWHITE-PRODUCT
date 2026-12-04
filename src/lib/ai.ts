@@ -13,10 +13,44 @@ export type AiRequestOptions = {
   messages: ChatMessage[];
   maxTokens?: number;
   temperature?: number;
+  // Per-attempt timeout.
   timeoutMs?: number;
+  // Overall budget for the whole failover chain. Defaults to TASK_DEADLINE_MS[task]
+  // (or timeoutMs if a caller asks for a longer single attempt).
+  deadlineMs?: number;
 };
 
 export type ProviderName = "nvidia" | "groq" | "gemini" | "grok" | "anthropic";
+
+// Token counts are null when the provider response did not include them.
+export type AiUsage = {
+  provider: ProviderName;
+  model: string;
+  inputTokens: number | null;
+  outputTokens: number | null;
+  latencyMs: number;
+};
+
+export type AiResult = { text: string | null; providerUsed?: ProviderName; usage: AiUsage | null };
+
+// Overall wall-clock budget per task. The chain stops when this is spent.
+export const TASK_DEADLINE_MS: Record<AiTask, number> = {
+  chat: 25_000,
+  public_chat: 20_000,
+  summary: 20_000,
+  report: 60_000,
+};
+// Hard cap on provider/model attempts per call, independent of the deadline.
+export const MAX_AI_ATTEMPTS = 8;
+// Do not start an attempt that would get less than this much time.
+const MIN_ATTEMPT_MS = 500;
+
+type AttemptResult = { text: string; inputTokens: number | null; outputTokens: number | null } | null;
+type Attempt = { provider: ProviderName; model: string; run: (timeoutMs: number) => Promise<AttemptResult> };
+
+function tokenCount(v: unknown): number | null {
+  return typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.round(v) : null;
+}
 
 export function isAiConfigured(): boolean {
   return Boolean(
@@ -69,6 +103,11 @@ function getPriorityOrderForTask(task: AiTask): ProviderName[] {
   return preferred.filter((p) => configured.includes(p));
 }
 
+type OpenAiCompatibleResponse = {
+  choices?: { message?: { content?: unknown } }[];
+  usage?: { prompt_tokens?: unknown; completion_tokens?: unknown };
+};
+
 async function callOpenAiCompatible(
   endpoint: string,
   apiKey: string,
@@ -76,8 +115,8 @@ async function callOpenAiCompatible(
   messages: ChatMessage[],
   maxTokens: number,
   temperature: number,
-  timeoutMs: number = 25000
-): Promise<string | null> {
+  timeoutMs: number
+): Promise<AttemptResult> {
   try {
     const res = await fetch(endpoint, {
       method: "POST",
@@ -95,27 +134,37 @@ async function callOpenAiCompatible(
     });
 
     if (!res.ok) {
-      const err = await res.text().catch(() => "");
-      console.warn(`[AI Gateway] ${model} at ${endpoint} failed (${res.status}): ${err.slice(0, 150)}`);
+      // Status and model only: provider error bodies can echo request content.
+      console.warn(`[AI Gateway] ${model} failed (${res.status})`);
       return null;
     }
 
-    const data = await res.json();
+    const data = (await res.json()) as OpenAiCompatibleResponse;
     const text = data.choices?.[0]?.message?.content;
-    return typeof text === "string" ? text.trim() : null;
+    if (typeof text !== "string" || !text.trim()) return null;
+    return {
+      text: text.trim(),
+      inputTokens: tokenCount(data.usage?.prompt_tokens),
+      outputTokens: tokenCount(data.usage?.completion_tokens),
+    };
   } catch (err) {
-    console.warn(`[AI Gateway] Network error calling ${endpoint}:`, err);
+    console.warn(`[AI Gateway] ${model} request error: ${err instanceof Error ? err.name : "unknown"}`);
     return null;
   }
 }
+
+type AnthropicResponse = {
+  content?: { text?: unknown }[];
+  usage?: { input_tokens?: unknown; output_tokens?: unknown };
+};
 
 async function callAnthropic(
   apiKey: string,
   model: string,
   messages: ChatMessage[],
   maxTokens: number,
-  timeoutMs: number = 25000
-): Promise<string | null> {
+  timeoutMs: number
+): Promise<AttemptResult> {
   try {
     const system = messages.find((m) => m.role === "system")?.content;
     const chatMsgs = messages
@@ -138,129 +187,152 @@ async function callAnthropic(
       }),
     });
 
-    if (!res.ok) return null;
-    const data = await res.json();
+    if (!res.ok) {
+      console.warn(`[AI Gateway] ${model} failed (${res.status})`);
+      return null;
+    }
+    const data = (await res.json()) as AnthropicResponse;
     const text = data.content?.[0]?.text;
-    return typeof text === "string" ? text.trim() : null;
-  } catch {
+    if (typeof text !== "string" || !text.trim()) return null;
+    return {
+      text: text.trim(),
+      inputTokens: tokenCount(data.usage?.input_tokens),
+      outputTokens: tokenCount(data.usage?.output_tokens),
+    };
+  } catch (err) {
+    console.warn(`[AI Gateway] ${model} request error: ${err instanceof Error ? err.name : "unknown"}`);
     return null;
   }
 }
 
-// Execute AI call with automatic multi-provider failover
-export async function callAi(options: AiRequestOptions): Promise<{ text: string | null; providerUsed?: ProviderName }> {
-  const priority = getPriorityOrderForTask(options.task);
-  if (priority.length === 0) {
-    return { text: null };
-  }
+// Flatten the provider priority and per-provider model fallbacks into one ordered list.
+function buildAttempts(options: AiRequestOptions, maxTokens: number, temperature: number): Attempt[] {
+  const { task, messages } = options;
+  const attempts: Attempt[] = [];
+  const openAi = (provider: ProviderName, endpoint: string, apiKey: string, models: string[]) => {
+    for (const model of models) {
+      attempts.push({
+        provider,
+        model,
+        run: (t) => callOpenAiCompatible(endpoint, apiKey, model, messages, maxTokens, temperature, t),
+      });
+    }
+  };
 
-  const maxTokens = options.maxTokens ?? 700;
-  const temperature = options.temperature ?? 0.2;
-  const timeoutMs = options.timeoutMs ?? (options.task === "report" || options.task === "summary" ? 30000 : 15000);
-
-  for (const provider of priority) {
-    let result: string | null = null;
-
+  for (const provider of getPriorityOrderForTask(task)) {
     if (provider === "nvidia") {
       const apiKey = process.env.NVIDIA_API_KEY || process.env.NV_API_KEY;
-      if (apiKey) {
-        let model: string;
-        if (options.task === "summary") {
-          model = process.env.NVIDIA_CODE_MODEL || process.env.NVIDIA_MODEL || "meta/llama-3.3-70b-instruct";
-        } else if (options.task === "report") {
-          model = process.env.NVIDIA_REASONING_MODEL || process.env.NVIDIA_MODEL || "meta/llama-3.3-70b-instruct";
-        } else {
-          model = process.env.NVIDIA_FAST_MODEL || "meta/llama-3.1-8b-instruct";
-        }
-
-        const nvidiaModels = [
-          model,
-          "meta/llama-3.3-70b-instruct",
-          "mistralai/codestral-22b-v0.1",
-          "meta/llama-3.1-8b-instruct",
-          "deepseek-ai/deepseek-r1",
-        ].filter((v, i, a) => a.indexOf(v) === i);
-
-        for (const m of nvidiaModels) {
-          result = await callOpenAiCompatible(
-            "https://integrate.api.nvidia.com/v1/chat/completions",
-            apiKey,
-            m,
-            options.messages,
-            maxTokens,
-            temperature,
-            timeoutMs
-          );
-          if (result) break;
-        }
+      if (!apiKey) continue;
+      let model: string;
+      if (task === "summary") {
+        model = process.env.NVIDIA_CODE_MODEL || process.env.NVIDIA_MODEL || "meta/llama-3.3-70b-instruct";
+      } else if (task === "report") {
+        model = process.env.NVIDIA_REASONING_MODEL || process.env.NVIDIA_MODEL || "meta/llama-3.3-70b-instruct";
+      } else {
+        model = process.env.NVIDIA_FAST_MODEL || "meta/llama-3.1-8b-instruct";
       }
+      const nvidiaModels = [
+        model,
+        "meta/llama-3.3-70b-instruct",
+        "mistralai/codestral-22b-v0.1",
+        "meta/llama-3.1-8b-instruct",
+        "deepseek-ai/deepseek-r1",
+      ].filter((v, i, a) => a.indexOf(v) === i);
+      openAi("nvidia", "https://integrate.api.nvidia.com/v1/chat/completions", apiKey, nvidiaModels);
     } else if (provider === "groq" && process.env.GROQ_API_KEY) {
       const model =
-        options.task === "public_chat"
+        task === "public_chat"
           ? process.env.GROQ_FAST_MODEL || "llama-3.1-8b-instant"
           : process.env.GROQ_MODEL || "llama-3.3-70b-versatile";
-
       const groqModels = [...new Set([model, "qwen/qwen3.8-27b", "llama-3.3-70b-versatile", "llama-3.1-8b-instant"])].filter(Boolean);
-      for (const m of groqModels) {
-        result = await callOpenAiCompatible(
-          "https://api.groq.com/openai/v1/chat/completions",
-          process.env.GROQ_API_KEY,
-          m,
-          options.messages,
-          maxTokens,
-          temperature,
-          timeoutMs
-        );
-        if (result) break;
-      }
+      openAi("groq", "https://api.groq.com/openai/v1/chat/completions", process.env.GROQ_API_KEY, groqModels);
     } else if (provider === "gemini" && process.env.GEMINI_API_KEY) {
       const model =
-        options.task === "report"
+        task === "report"
           ? process.env.GEMINI_REPORT_MODEL || "gemini-1.5-pro"
           : process.env.GEMINI_MODEL || "gemini-1.5-flash";
-
       const geminiModels = [model, "gemini-3.8-flash", "gemini-2.5-flash", "gemini-1.5-flash", "gemini-2.0-flash"].filter(
         (v, i, a) => a.indexOf(v) === i
       );
-      for (const m of geminiModels) {
-        result = await callOpenAiCompatible(
-          "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
-          process.env.GEMINI_API_KEY,
-          m,
-          options.messages,
-          maxTokens,
-          temperature,
-          timeoutMs
-        );
-        if (result) break;
-      }
+      openAi("gemini", "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", process.env.GEMINI_API_KEY, geminiModels);
     } else if (provider === "grok") {
       const key = process.env.GROK_API_KEY || process.env.XAI_API_KEY;
-      if (key) {
-        const model = process.env.GROK_MODEL || "grok-2";
-        result = await callOpenAiCompatible(
-          "https://api.x.ai/v1/chat/completions",
-          key,
-          model,
-          options.messages,
-          maxTokens,
-          temperature,
-          timeoutMs
-        );
-      }
+      if (!key) continue;
+      openAi("grok", "https://api.x.ai/v1/chat/completions", key, [process.env.GROK_MODEL || "grok-2"]);
     } else if (provider === "anthropic" && process.env.ANTHROPIC_API_KEY) {
+      const apiKey = process.env.ANTHROPIC_API_KEY;
       const model =
-        options.task === "report"
+        task === "report"
           ? process.env.REPORT_MODEL || "claude-sonnet-5-5"
           : process.env.SUMMARY_MODEL || "claude-haiku-5-5";
-
-      result = await callAnthropic(process.env.ANTHROPIC_API_KEY, model, options.messages, maxTokens, timeoutMs);
+      attempts.push({ provider, model, run: (t) => callAnthropic(apiKey, model, messages, maxTokens, t) });
     }
+  }
+  return attempts;
+}
 
+// One structured line per call: counts and timings only, never prompt text, keys or user data.
+function logAiCall(entry: {
+  task: AiTask;
+  ok: boolean;
+  attempts: number;
+  deadlineHit: boolean;
+  latencyMs: number;
+  provider: ProviderName | null;
+  model: string | null;
+  inputTokens: number | null;
+  outputTokens: number | null;
+}) {
+  console.info(JSON.stringify({ event: "ai_call", ...entry }));
+}
+
+// Execute AI call with automatic multi-provider failover, bounded by an overall deadline
+// and MAX_AI_ATTEMPTS.
+export async function callAi(options: AiRequestOptions): Promise<AiResult> {
+  const maxTokens = options.maxTokens ?? 700;
+  const temperature = options.temperature ?? 0.2;
+  const attempts = buildAttempts(options, maxTokens, temperature).slice(0, MAX_AI_ATTEMPTS);
+  if (attempts.length === 0) {
+    return { text: null, usage: null };
+  }
+
+  const started = Date.now();
+  const perAttemptMs = options.timeoutMs ?? (options.task === "report" || options.task === "summary" ? 30000 : 15000);
+  const deadline = started + (options.deadlineMs ?? Math.max(TASK_DEADLINE_MS[options.task], options.timeoutMs ?? 0));
+  let tried = 0;
+  let deadlineHit = false;
+
+  for (const attempt of attempts) {
+    const remaining = deadline - Date.now();
+    if (remaining < MIN_ATTEMPT_MS) {
+      deadlineHit = true;
+      break;
+    }
+    tried++;
+    const result = await attempt.run(Math.min(perAttemptMs, remaining));
     if (result) {
-      return { text: result, providerUsed: provider };
+      const usage: AiUsage = {
+        provider: attempt.provider,
+        model: attempt.model,
+        inputTokens: result.inputTokens,
+        outputTokens: result.outputTokens,
+        latencyMs: Date.now() - started,
+      };
+      logAiCall({ task: options.task, ok: true, attempts: tried, deadlineHit, ...usage });
+      return { text: result.text, providerUsed: attempt.provider, usage };
     }
   }
 
-  return { text: null };
+  logAiCall({
+    task: options.task,
+    ok: false,
+    attempts: tried,
+    deadlineHit: deadlineHit || deadline - Date.now() < MIN_ATTEMPT_MS,
+    latencyMs: Date.now() - started,
+    provider: null,
+    model: null,
+    inputTokens: null,
+    outputTokens: null,
+  });
+  return { text: null, usage: null };
 }

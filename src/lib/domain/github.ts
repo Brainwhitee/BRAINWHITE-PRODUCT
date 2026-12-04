@@ -1,3 +1,4 @@
+import { Prisma } from "@prisma/client";
 import { db } from "../db";
 import { notify } from "../mailer";
 import { scorePr } from "./score";
@@ -77,8 +78,8 @@ async function enrichFromGithub(orgId: string, repoFull: string, number: number)
   }
 }
 
-export async function rescore(prId: string) {
-  const pr = await db.pullRequest.findUniqueOrThrow({ where: { id: prId } });
+export async function rescore(prId: string, orgId: string) {
+  const pr = await db.pullRequest.findFirstOrThrow({ where: { id: prId, orgId } });
   const r = scorePr({
     additions: pr.additions, deletions: pr.deletions, body: pr.body, changedFiles: JSON.parse(pr.changedFiles),
     commitMessages: JSON.parse(pr.commitMessages), ciStatus: pr.ciStatus, ciFirstTryPass: pr.ciFirstTryPass,
@@ -102,7 +103,7 @@ export async function processGithubEvent(orgId: string, event: string, p: Json):
     const g = p.pull_request;
     const author = await candidateFor(orgId, g.user?.login);
     if (!author) return "ignored: author is not a linked candidate";
-    let pr = await db.pullRequest.findUnique({ where: { repoFullName_number: { repoFullName: repoFull, number: g.number } } });
+    let pr = await db.pullRequest.findFirst({ where: { orgId, repoFullName: repoFull, number: g.number } });
     const extra = p.brainwhite_extra ?? (await enrichFromGithub(orgId, repoFull, g.number)) ?? {};
     const files: string[] = extra.files ?? (pr ? JSON.parse(pr.changedFiles) : []);
     const commits: string[] = extra.commits ?? (pr ? JSON.parse(pr.commitMessages) : []);
@@ -114,10 +115,19 @@ export async function processGithubEvent(orgId: string, event: string, p: Json):
     };
     if (!pr) {
       const ta = await findTaskAssignment(orgId, author.id, `${g.title} ${g.body ?? ""}`, g.head?.ref ?? "", repoFull);
-      pr = await db.pullRequest.create({
-        data: { orgId, repoFullName: repoFull, number: g.number, authorUserId: author.id, taskAssignmentId: ta?.id ?? null, ...base,
-          conflictCount: dirty ? 1 : 0, conflictSince: dirty ? new Date() : null },
-      });
+      try {
+        pr = await db.pullRequest.create({
+          data: { orgId, repoFullName: repoFull, number: g.number, authorUserId: author.id, taskAssignmentId: ta?.id ?? null, ...base,
+            conflictCount: dirty ? 1 : 0, conflictSince: dirty ? new Date() : null },
+        });
+      } catch (e) {
+        // The legacy global (repoFullName, number) unique key may belong to another org. Org-scoped uniqueness is a
+        // follow-up migration; until then, skip the duplicate without reading or writing the other tenant's row.
+        if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") {
+          return "ignored: pull request already tracked";
+        }
+        throw e;
+      }
     } else {
       const patch: Json = { ...base };
       if (dirty && !pr.conflictSince) { patch.conflictCount = pr.conflictCount + 1; patch.conflictSince = new Date(); }
@@ -132,20 +142,20 @@ export async function processGithubEvent(orgId: string, event: string, p: Json):
       if (state === "merged") await setTaskStatus(pr.taskAssignmentId, "DONE", `PR #${pr.number} merged`);
       if (state === "closed") await setTaskStatus(pr.taskAssignmentId, "IN_PROGRESS", `PR #${pr.number} closed without merge`);
     }
-    await rescore(pr.id);
+    await rescore(pr.id, orgId);
     await record(orgId, author.id, repo?.id ?? null, "pull_request", `PR #${g.number} ${p.action}: ${g.title}`, { action: p.action, number: g.number });
     return `ok: PR #${g.number} ${p.action}`;
   }
 
   if (event === "pull_request_review" && p.pull_request) {
-    const pr = await db.pullRequest.findUnique({ where: { repoFullName_number: { repoFullName: repoFull, number: p.pull_request.number } } });
+    const pr = await db.pullRequest.findFirst({ where: { orgId, repoFullName: repoFull, number: p.pull_request.number } });
     const reviewer = await candidateFor(orgId, p.review?.user?.login);
     if (reviewer) await record(orgId, reviewer.id, repo?.id ?? null, "review_given", `Reviewed PR #${p.pull_request.number}`, {});
     if (!pr) return "ignored: unknown PR";
     if (p.review?.state?.toLowerCase() === "changes_requested") {
       await db.pullRequest.update({ where: { id: pr.id }, data: { reviewRounds: { increment: 1 } } });
       if (pr.taskAssignmentId) await setTaskStatus(pr.taskAssignmentId, "CHANGES_REQUESTED", "Reviewer requested changes");
-      await rescore(pr.id);
+      await rescore(pr.id, orgId);
       if (pr.authorUserId) await notify(pr.authorUserId, "Changes requested", pr.title);
     }
     await record(orgId, pr.authorUserId, repo?.id ?? null, "pull_request_review", `Review ${p.review?.state} on #${pr.number}`, {});
@@ -154,13 +164,13 @@ export async function processGithubEvent(orgId: string, event: string, p: Json):
 
   if (event === "check_run" && p.check_run) {
     const num = p.check_run.pull_requests?.[0]?.number;
-    const pr = num && (await db.pullRequest.findUnique({ where: { repoFullName_number: { repoFullName: repoFull, number: num } } }));
+    const pr = num && (await db.pullRequest.findFirst({ where: { orgId, repoFullName: repoFull, number: num } }));
     if (!pr) return "ignored: no PR";
     const c = p.check_run.conclusion;
     if (c) {
       const status = c === "success" ? "success" : "failure";
       await db.pullRequest.update({ where: { id: pr.id }, data: { ciStatus: status, ciFirstTryPass: pr.ciFirstTryPass ?? status === "success" } });
-      await rescore(pr.id);
+      await rescore(pr.id, orgId);
       await record(orgId, pr.authorUserId, repo?.id ?? null, "check_run", `CI ${status} on #${pr.number}`, {});
     }
     return "ok: ci";

@@ -26,11 +26,18 @@ Agents: read this before every task and update it when you change anything below
 | GITHUB_WEBHOOK_SECRET | yes | you choose, set in GitHub webhook | webhook rejected |
 | AUTO_SYNC_ON_PUSH | no | set to `true` to enable | off: pushes do not trigger a sync (default, safe on deploy) |
 | GEMINI_API_KEY / GROQ_API_KEY | optional | aistudio.google.com / console.groq.com | "AI not configured" state |
+| MAX_LLM_MODULE_SUMMARIES / MAX_LLM_SUMMARIES | no | whole numbers 0-500 (defaults 25 / 26) | defaults apply; a malformed value fails the sync with a clear error |
 | GitHub OAuth id/secret | optional | GitHub OAuth app | dev form disabled in prod |
 | GITHUB_APP_CLIENT_ID / GITHUB_APP_CLIENT_SECRET | yes, to connect a GitHub App installation | GitHub App settings > General (enable user authorization during installation) | installs rejected as unverifiable |
 | Google OAuth id/secret | optional | Google Cloud Console | Google button shows "not configured" |
 | Email provider key (RESEND_API_KEY) | yes | Resend/SMTP | "email not configured" state |
 | DEMO_REQUEST_TO | yes (for /book-demo) | any mailbox you own, e.g. your founders' shared inbox | /book-demo returns 503 "not configured"; no email is sent |
+| REPO_IMPORT_MAX_REPO_MB | no | positive integer, default 300 | default used. Refuses a GitHub import before download when GitHub reports a larger size (GitHub counts git history, so it overestimates the checkout) |
+| REPO_IMPORT_MAX_EXTRACT_MB | no | positive integer, default 500 | default used. Aborts extraction once the tarball's uncompressed entries exceed it; /tmp is cleaned |
+| REPO_IMPORT_MAX_ENTRIES | no | positive integer, default 20000 | default used. Aborts extraction above this many tar entries |
+| REPO_IMPORT_MAX_FILES | no | positive integer, default 8000 | default used. Indexes at most this many files after filtering; the sync run reports "Partial index" |
+
+An import over the first three caps fails its sync run with "Repository is too large to import." A set but invalid value (not a positive integer) fails the sync instead of silently using the default.
 
 ### Durable job runner (/api/jobs/run)
 - `GET|POST /api/jobs/run` claims due rows of the `Job` table (src/lib/domain/jobs.ts), runs the handler registered for each
