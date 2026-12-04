@@ -8,6 +8,7 @@ import { requirePermission } from "@/lib/auth";
 import { audit } from "@/lib/audit";
 import { createAssignment } from "@/lib/domain/assign";
 import { orgMentorOrNull } from "@/lib/domain/org-refs";
+import { markInviteEmailed } from "@/lib/domain/invitations";
 import { newToken, sha256 } from "@/lib/crypto";
 import { sendEmail } from "@/lib/mailer";
 import { appUrl } from "@/lib/config";
@@ -250,10 +251,11 @@ export async function assignPath(_: FormState, fd: FormData): Promise<FormState>
   }
   if (await db.user.findUnique({ where: { email } })) return { error: "We could not assign this path to that email address. Use a different address or contact support." };
   const token = newToken();
-  await db.invitation.create({
+  const tokenHash = sha256(token);
+  const invitation = await db.invitation.create({
     data: {
       orgId: me.orgId, email, role: "CANDIDATE", invitedBy: me.id, pathId: path.id, startDate,
-      tokenHash: sha256(token), expiresAt: new Date(Date.now() + 7 * 86400_000),
+      tokenHash, expiresAt: new Date(Date.now() + 7 * 86400_000),
     },
   });
   const link = `${appUrl()}/invite/${token}`;
@@ -261,6 +263,7 @@ export async function assignPath(_: FormState, fd: FormData): Promise<FormState>
     me.orgId, email, `${me.name} invited you to onboard at ${me.org.name}`,
     `You have been assigned "${path.title}", starting ${startDate.toDateString()}.\n${message}\n\nSign up: ${link}`,
   );
+  if (emailSent) await markInviteEmailed(invitation.id, tokenHash);
   await audit(me.orgId, me.id, "path.assigned", `${path.id}:${email}`);
   revalidatePath(`/paths/${path.id}`);
   if (emailSent) return { success: true, emailSent, message: `Invitation sent to ${email}. The path starts when they accept.` };

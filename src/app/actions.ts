@@ -19,7 +19,7 @@ import { createAssignment } from "@/lib/domain/assign";
 import { findInstallationRepo, listInstallationRepos, repoFullNameSchema } from "@/lib/domain/github-repos";
 import { candidateLandingPath } from "@/lib/domain/github-gate";
 import { parseGithubRepo } from "@/lib/github-repo";
-import { rotateInviteToken } from "@/lib/domain/invitations";
+import { markInviteEmailed, rotateInviteToken } from "@/lib/domain/invitations";
 import {
   issueEmailVerification,
   signupTx,
@@ -129,7 +129,8 @@ async function issueInvite(
   carry: { pathId?: string | null; startDate?: Date | null } = {},
 ) {
   const token = newToken();
-  await client.invitation.create({
+  const tokenHash = sha256(token);
+  const invitation = await client.invitation.create({
     data: {
       orgId,
       email,
@@ -137,18 +138,19 @@ async function issueInvite(
       invitedBy: inviterId,
       pathId: carry.pathId ?? null,
       startDate: carry.startDate ?? null,
-      tokenHash: sha256(token),
+      tokenHash,
       expiresAt: new Date(Date.now() + INVITE_TTL_MS),
     },
   });
   const link = `${appUrl()}/invite/${token}`;
-  await sendEmail(
+  const { sent } = await sendEmail(
     orgId,
     email,
     `You are invited to join ${orgName}`,
     `${inviterName} invited you to ${orgName} as ${role.toLowerCase()}.\n\nAccept: ${link}\n\nThis link expires in 7 days.`,
     { client }
   );
+  if (sent) await markInviteEmailed(invitation.id, tokenHash, client);
 }
 
 export async function inviteMember(_: FormState, fd: FormData): Promise<FormState> {
@@ -216,7 +218,9 @@ export async function acceptInvite(token: string, _: FormState, fd: FormData): P
   if (password.length < 8) return { error: "Password must be at least 8 characters" };
   if (await db.user.findUnique({ where: { email: inv.email } })) return { error: "Account already exists. Log in instead." };
 
-  // Email is locked to the invited address and verified automatically through private invite token.
+  // The email is locked to the invited address. It counts as verified only when this token reached
+  // the invitee by email; a link handed to a manager (Copy link, failed email) does not prove mailbox
+  // ownership, so that account starts unverified and goes through normal email verification.
   // User, invitation status and path assignment commit together: if any step fails nothing is kept and
   // the invite stays PENDING, so the person can retry or the manager can resend.
   const passwordHash = await bcrypt.hash(password, 12);
@@ -226,7 +230,14 @@ export async function acceptInvite(token: string, _: FormState, fd: FormData): P
       const claimed = await tx.invitation.updateMany({ where: { id: inv.id, status: "PENDING" }, data: { status: "ACCEPTED" } });
       if (claimed.count !== 1) throw new Error("Invitation already used");
       const created = await tx.user.create({
-        data: { orgId: inv.orgId, name, email: inv.email, role: inv.role, passwordHash, emailVerifiedAt: new Date() },
+        data: {
+          orgId: inv.orgId,
+          name,
+          email: inv.email,
+          role: inv.role,
+          passwordHash,
+          emailVerifiedAt: inv.deliveredByEmail ? new Date() : null,
+        },
       });
       if (inv.pathId) {
         const inviter = await tx.user.findFirst({ where: { id: inv.invitedBy, orgId: inv.orgId } });
@@ -247,6 +258,7 @@ export async function acceptInvite(token: string, _: FormState, fd: FormData): P
     return { error: "We could not finish creating your account. Ask your manager to resend the invite." };
   }
   await audit(inv.orgId, user.id, "invite.accepted", inv.email);
+  if (!inv.deliveredByEmail) await issueEmailVerification(db, user.id);
   await notify(inv.invitedBy, "Invite accepted", `${name} (${inv.email}) joined.`);
   await createSession(user.id);
   redirect(inv.role === "CANDIDATE" ? candidateLandingPath() : "/dashboard");
