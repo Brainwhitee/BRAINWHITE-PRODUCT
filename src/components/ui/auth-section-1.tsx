@@ -6,6 +6,7 @@ import { cn } from "@/lib/utils";
 import { ArrowRight, Mail, Lock, Eye, EyeOff, Check, Sparkles, ShieldCheck } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
+import { initialAuthError, mapError } from "./auth-errors";
 
 type Mode = "login" | "signup";
 
@@ -14,36 +15,11 @@ interface AuthSectionOneProps {
   initialError?: string;
 }
 
-const ERROR_MESSAGES: Record<string, string> = {
-  google_not_configured: "Google sign-in is not configured. Please use email or GitHub.",
-  google_state_invalid: "Google authentication failed. Please try again.",
-  google_token_failed: "Google authentication failed. Please try again.",
-  google_no_email: "Your Google account did not share an email address. Use email sign-up instead.",
-  google_email_unverified: "Google has not verified your email address. Verify it with Google, then try again.",
-  google_no_account: "No Brainwhite account uses this Google profile. Create an account first.",
-  github_not_configured: "GitHub sign-in is not configured. Please use email or Google.",
-  github_state_invalid: "GitHub authentication failed. Please try again.",
-  github_token_failed: "GitHub authentication failed. Please try again.",
-  github_no_email: "Your GitHub account did not share a verified email. Add one at github.com/settings/emails, then retry.",
-  github_email_unverified: "GitHub has not verified an email address for your account. Verify one at github.com/settings/emails, then retry.",
-  github_no_account: "No Brainwhite account uses this GitHub profile. Create an account first.",
-  signup_org_name_taken: "That organisation name is taken. Please choose another.",
-  github_account_not_found: "No account linked to this GitHub profile. Sign up instead.",
-  reset_token_invalid: "This reset link is invalid or expired. Request a new one.",
-  verify_token_invalid: "This verification link is invalid or expired.",
-  oauth_no_email: "Provider did not share an email. Use email sign-up instead.",
-  oauth_no_account: "No account linked to this provider. Sign up instead.",
-};
-
-function mapError(code: string): string {
-  return ERROR_MESSAGES[code] ?? code.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
-}
-
 export default function AuthSectionOne({ mode = "login", initialError }: AuthSectionOneProps) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const [isLoading, setIsLoading] = useState(false);
-  const [error, setError] = useState<string | null>(initialError ?? null);
+  const [error, setError] = useState<string | null>(() => initialAuthError(initialError));
   const [showPassword, setShowPassword] = useState(false);
   const [existingUser, setExistingUser] = useState<{ name: string; email: string; role: string } | null>(null);
 
@@ -63,9 +39,8 @@ export default function AuthSectionOne({ mode = "login", initialError }: AuthSec
   useEffect(() => {
     const urlError = searchParams.get("error");
     if (urlError && !initialError) {
-      const baseMsg = mapError(urlError);
-      const urlDesc = searchParams.get("error_description");
-      setError(urlDesc ? `${baseMsg}: ${urlDesc}` : baseMsg);
+      // error_description is free text anyone can put in a link, so it is never shown.
+      setError(mapError(urlError));
     }
   }, [searchParams, initialError]);
 

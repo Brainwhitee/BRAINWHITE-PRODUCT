@@ -6,7 +6,7 @@ import { z } from "zod";
 import type { Prisma } from "@prisma/client";
 import { db, type DbClient } from "@/lib/db";
 import { appUrl, isEmailConfigured } from "@/lib/config";
-import { clearLoginFailures, isLockedOut, recordLoginFailure } from "@/lib/rate-limit";
+import { clearLoginFailures, lockLoginIfExhausted, reserveLoginAttempt } from "@/lib/rate-limit";
 import { newToken, sha256 } from "@/lib/crypto";
 import { sendEmail } from "@/lib/mailer";
 
@@ -93,9 +93,12 @@ export async function loginWithPassword(
   const email = input.email.toLowerCase().trim();
   if (!email || !input.password) return { ok: false, error: "Enter your email and password" };
 
-  const lockedUntil = await isLockedOut(client, `login:${email}`);
-  if (lockedUntil) {
-    const mins = Math.max(1, Math.ceil((lockedUntil.getTime() - Date.now()) / 60000));
+  // Reserve the attempt before checking the password so a burst of parallel guesses cannot all
+  // slip past the lock check; each request gets its own attempt number from one atomic upsert.
+  const key = `login:${email}`;
+  const slot = await reserveLoginAttempt(client, key, LOGIN_LOCKOUT_THRESHOLD, LOGIN_LOCKOUT_MS);
+  if (!slot.ok) {
+    const mins = Math.max(1, Math.ceil((slot.lockedUntil.getTime() - Date.now()) / 60000));
     return {
       ok: false,
       error: `Too many failed attempts. Try again in ${mins} minute${mins === 1 ? "" : "s"}.`,
@@ -110,11 +113,11 @@ export async function loginWithPassword(
 
   if (!user || !ok) {
     // identical message for unknown email / wrong password / deactivated (no account enumeration)
-    await recordLoginFailure(client, `login:${email}`, LOGIN_LOCKOUT_THRESHOLD, LOGIN_LOCKOUT_MS);
+    await lockLoginIfExhausted(client, key, LOGIN_LOCKOUT_THRESHOLD, LOGIN_LOCKOUT_MS);
     return { ok: false, error: "Invalid email or password" };
   }
 
-  await clearLoginFailures(client, `login:${email}`);
+  await clearLoginFailures(client, key);
   return {
     ok: true,
     data: {
@@ -128,7 +131,7 @@ export async function loginWithPassword(
 
 // ---------- Password reset ----------
 
-// Always returns ok:true — never reveals whether an address has an account.
+// Always returns ok:true â€” never reveals whether an address has an account.
 export async function requestPasswordReset(
   client: DbClient,
   email: string
@@ -148,14 +151,14 @@ export async function requestPasswordReset(
       expiresAt: new Date(Date.now() + PASSWORD_RESET_TTL_MS),
     },
   });
-  await sendEmail(
+  const { sent } = await sendEmail(
     user.orgId,
     normalized,
     "Reset your Brainwhite password",
     resetEmailHtml(emailLink("/reset-password", token)),
     { html: true, client }
   );
-  return { ok: true, data: { sent: true } };
+  return { ok: true, data: { sent } };
 }
 
 export async function resetPasswordWithToken(
@@ -210,14 +213,14 @@ export async function issueEmailVerification(
       expiresAt: new Date(Date.now() + EMAIL_VERIFICATION_TTL_MS),
     },
   });
-  await sendEmail(
+  const { sent } = await sendEmail(
     user.orgId,
     user.email,
     "Verify your Brainwhite email",
     verificationEmailHtml(emailLink("/verify-email", token)),
     { html: true, client }
   );
-  return true;
+  return sent;
 }
 
 export async function verifyEmailWithToken(

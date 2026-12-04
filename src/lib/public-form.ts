@@ -21,9 +21,9 @@ export function clientIpFromRequest(req: Request): string {
 export const MAX_BODY_BYTES = 16 * 1024;
 
 // Returns a 413 response when the declared Content-Length exceeds the cap, otherwise null.
-export function rejectOversizedBody(req: Request): NextResponse | null {
+export function rejectOversizedBody(req: Request, maxBytes: number = MAX_BODY_BYTES): NextResponse | null {
   const declared = Number(req.headers.get("content-length") ?? "0");
-  if (Number.isFinite(declared) && declared <= MAX_BODY_BYTES) return null;
+  if (Number.isFinite(declared) && declared <= maxBytes) return null;
   return NextResponse.json({ error: "Request is too large." }, { status: 413 });
 }
 
