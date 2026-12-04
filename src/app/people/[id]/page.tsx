@@ -4,6 +4,7 @@ import { requirePermission } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { computeMetrics } from "@/lib/domain/metrics";
 import { Shell } from "@/components/Shell";
+import { ActionForm } from "@/components/ActionForm";
 import { addFeedback, generateNow } from "../actions";
 
 export default async function PersonDetail({ params }: { params: Promise<{ id: string }> }) {
@@ -89,17 +90,16 @@ export default async function PersonDetail({ params }: { params: Promise<{ id: s
       </Section>
 
       <Section title="Mentor feedback">
-        <form action={addFeedback} className="mb-3 space-y-2 rounded-lg border bg-white p-3 text-sm">
+        <ActionForm action={addFeedback} submit="Save feedback" className="mb-3 space-y-2 rounded-lg border bg-white p-3 text-sm">
           <input type="hidden" name="assignmentId" value={a.id} />
           <div className="flex flex-wrap gap-3">
             {[["communication", "Communication"], ["codeQuality", "Code quality"], ["ownership", "Ownership"], ["learningSpeed", "Learning speed"]].map(([k, l]) => (
               <label key={k}>{l} <select name={k} className="rounded border"><option value="">-</option>{[1, 2, 3, 4, 5].map((n) => <option key={n}>{n}</option>)}</select></label>
             ))}
           </div>
-          <textarea name="notes" rows={2} placeholder="Notes" className="w-full rounded border px-2 py-1" />
-          <label className="text-xs"><input type="checkbox" name="shared" /> Shared (visible to report recipients); otherwise private</label>
-          <div><button className="rounded bg-indigo-600 px-3 py-1 text-white">Save feedback</button></div>
-        </form>
+          <textarea name="notes" rows={2} aria-label="Notes" placeholder="Notes" className="w-full rounded border px-2 py-1" />
+          <label className="block text-xs"><input type="checkbox" name="shared" /> Shared (visible to report recipients); otherwise private</label>
+        </ActionForm>
         {a.feedback.map((f) => (
           <div key={f.id} className="mb-1 text-sm text-slate-700">
             <span className="text-xs text-slate-500">{f.createdAt.toISOString().slice(0, 10)} · {authors.get(f.authorId)} · {f.visibility.toLowerCase()}</span>{" "}

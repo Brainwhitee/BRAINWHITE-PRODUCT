@@ -6,6 +6,7 @@ import { can } from "@/lib/rbac";
 import { isAiConfigured } from "@/lib/ai";
 import { Shell } from "@/components/Shell";
 import { AutoRefresh } from "@/components/AutoRefresh";
+import { ConfirmSubmitButton } from "@/components/ConfirmSubmitButton";
 import { disconnectRepo, syncNow } from "../../../actions";
 
 export default async function RepoPage({ params }: { params: Promise<{ id: string }> }) {
@@ -53,7 +54,13 @@ export default async function RepoPage({ params }: { params: Promise<{ id: strin
             </form>
             <form action={disconnectRepo}>
               <input type="hidden" name="id" value={repo.id} />
-              <button className="text-red-600 underline">Disconnect</button>
+              <ConfirmSubmitButton
+                prompt="Disconnect this repository? Its graph and synced files are removed."
+                confirmLabel="Disconnect"
+                className="text-red-600 underline cursor-pointer"
+              >
+                Disconnect
+              </ConfirmSubmitButton>
             </form>
           </div>
         )}

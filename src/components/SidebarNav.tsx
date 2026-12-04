@@ -15,6 +15,7 @@ import {
   GitBranch,
   Network,
   Home,
+  Inbox,
   Menu as MenuIcon,
   X,
   ExternalLink,
@@ -34,7 +35,8 @@ export interface NavItemConfig {
     | "BookOpen"
     | "GitBranch"
     | "Network"
-    | "Home";
+    | "Home"
+    | "Inbox";
 }
 
 const ICON_MAP = {
@@ -49,6 +51,7 @@ const ICON_MAP = {
   GitBranch,
   Network,
   Home,
+  Inbox,
 };
 
 export function SidebarNav({ items }: { items: NavItemConfig[] }) {

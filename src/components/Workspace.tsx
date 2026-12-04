@@ -4,7 +4,12 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Panel, PanelGroup, PanelResizeHandle } from "react-resizable-panels";
 
 type Citation = { n: number; kind: string; repoId?: string; path: string; start: number; end: number; title: string };
-type Msg = { id: string; role: "user" | "assistant"; content: string; citations: Citation[]; feedback: number };
+type Selection = { text: string; start: number; end: number };
+// retry is set only on client-side error messages; they are never persisted.
+type Msg = {
+  id: string; role: "user" | "assistant"; content: string; citations: Citation[]; feedback: number;
+  retry?: { question: string; sel?: Selection | null; userMsgId: string };
+};
 
 export type WorkspaceProps = {
   assignmentId: string;
@@ -100,18 +105,35 @@ export function Workspace(p: WorkspaceProps) {
   async function ask(question: string, sel?: typeof selection) {
     if (!question.trim() || busy) return;
     setBusy(true);
-    setMsgs((m) => [...m, { id: `tmp${Date.now()}`, role: "user", content: question, citations: [], feedback: 0 }]);
+    const userMsgId = `tmp${Date.now()}`;
+    setMsgs((m) => [...m, { id: userMsgId, role: "user", content: question, citations: [], feedback: 0 }]);
     setInput("");
+    const fail = (content: string) =>
+      setMsgs((m) => [...m, { id: `err${Date.now()}`, role: "assistant", content, citations: [], feedback: 0, retry: { question, sel, userMsgId } }]);
     try {
       const r = await fetch("/api/chat", {
         method: "POST",
         body: JSON.stringify({ itemId: p.itemId, question, selection: sel && code ? { ...sel, path: code.path } : undefined }),
       });
-      const d = await r.json();
-      setMsgs((m) => [...m, { id: d.id ?? `a${Date.now()}`, role: "assistant", content: d.answer ?? "Something went wrong.", citations: d.citations ?? [], feedback: 0 }]);
+      const d: { id?: string; answer?: string; citations?: Citation[]; error?: string } | null = await r.json().catch(() => null);
+      if (!r.ok || !d?.answer) {
+        fail(d?.error ?? "The assistant could not answer right now. Please try again.");
+        return;
+      }
+      const answer = d.answer;
+      setMsgs((m) => [...m, { id: d.id ?? `a${Date.now()}`, role: "assistant", content: answer, citations: d.citations ?? [], feedback: 0 }]);
+    } catch {
+      fail("Could not reach the assistant. Check your connection and try again.");
     } finally {
       setBusy(false);
     }
+  }
+
+  function retry(m: Msg) {
+    if (!m.retry || busy) return;
+    const { question, sel, userMsgId } = m.retry;
+    setMsgs((all) => all.filter((x) => x.id !== m.id && x.id !== userMsgId));
+    ask(question, sel);
   }
 
   const starters = p.chunk
@@ -198,7 +220,12 @@ export function Workspace(p: WorkspaceProps) {
                       ))}
                     </div>
                   )}
-                  {m.role === "assistant" && !m.id.startsWith("tmp") && (
+                  {m.retry && (
+                    <div className="mt-1 text-xs">
+                      <button disabled={busy} onClick={() => retry(m)} className="text-indigo-700 underline disabled:opacity-50">Try again</button>
+                    </div>
+                  )}
+                  {m.role === "assistant" && !m.id.startsWith("tmp") && !m.retry && (
                     <div className="mt-1 flex gap-2 text-xs text-slate-400">
                       {[1, -1].map((v) => (
                         <button key={v} className={m.feedback === v ? "text-indigo-700" : ""} onClick={() => {

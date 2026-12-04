@@ -7,27 +7,23 @@ import { can, type Permission } from "@/lib/rbac";
 import { SidebarNav, MobileNavToggle, type NavItemConfig } from "./SidebarNav";
 import { LogOut, Mail, Loader2, X } from "lucide-react";
 import { ThemeToggle } from "./app-fx";
+import type { ShellUser } from "./shell-user";
+import { verificationBannerCopy } from "@/lib/verification-banner";
 
-export interface ShellUser {
-  id?: string;
-  name: string;
-  role: string;
-  email?: string;
-  emailVerifiedAt?: string | Date | null;
-  githubUsername?: string | null;
-  org: { name: string; slug?: string };
-}
+export type { ShellUser };
 
 export function ShellClient({
   user,
   children,
   wide,
   theme,
+  emailConfigured,
 }: {
   user: ShellUser;
   children: React.ReactNode;
   wide?: boolean;
   theme: "dark" | "light";
+  emailConfigured: boolean;
 }) {
   const staff = user.role !== "CANDIDATE";
 
@@ -35,10 +31,16 @@ export function ShellClient({
   const navItems: NavItemConfig[] = staff
     ? [
         { label: "Dashboard", href: "/dashboard", iconName: "LayoutDashboard" },
+        ...(can(user.role, "members:view")
+          ? [{ label: "Inbox", href: "/inbox", iconName: "Inbox" as const }]
+          : []),
         ...(can(user.role, "paths:manage") || can(user.role, "members:view")
           ? [{ label: "Learning Paths", href: "/paths", iconName: "GraduationCap" as const }]
           : []),
         { label: "Tasks", href: "/tasks", iconName: "CheckSquare" },
+        ...(can(user.role, "members:view")
+          ? [{ label: "Review Queue", href: "/review", iconName: "GitBranch" as const }]
+          : []),
         ...(can(user.role, "codebase:view")
           ? [{ label: "Codebase", href: "/projects", iconName: "FolderGit2" as const }]
           : []),
@@ -51,6 +53,7 @@ export function ShellClient({
         { label: "Slide Decks", href: "/slides", iconName: "Presentation" },
       ]
     : [
+        { label: "Next Step", href: "/learn/next", iconName: "Home" },
         { label: "My Learning", href: "/learn", iconName: "BookOpen" },
         { label: "Code Map", href: "/learn/map", iconName: "Network" },
         { label: "My Tasks", href: "/tasks", iconName: "CheckSquare" },
@@ -68,7 +71,8 @@ export function ShellClient({
 
 
   // Email verification banner for unverified users
-  const isVerified = user.emailVerifiedAt !== undefined && user.emailVerifiedAt !== null;
+  const isVerified = user.emailVerified;
+  const bannerCopy = verificationBannerCopy({ email: user.email, emailConfigured });
   const [verifiedLocally, setVerifiedLocally] = useState(false);
   const [dismissed, setDismissed] = useState(false);
   const [resending, setResending] = useState(false);
@@ -96,28 +100,28 @@ export function ShellClient({
         <div className="flex items-start gap-3">
           <Mail className="w-5 h-5 mt-0.5 shrink-0 text-slate-500" />
           <div className="flex-1 min-w-0">
-            <p className="font-bold text-sm text-slate-950">Verify your email address</p>
-            <p className="text-xs text-slate-500 mt-0.5">
-              We sent a verification link to <strong className="font-semibold">{user.email}</strong>. Check your inbox and spam folder to confirm your address.
-            </p>
+            <p className="font-bold text-sm text-slate-950">{bannerCopy.title}</p>
+            <p className="text-xs text-slate-500 mt-0.5">{bannerCopy.body}</p>
             <div className="flex flex-wrap items-center gap-3 mt-2.5">
-              <button
-                onClick={handleResendVerification}
-                disabled={resending}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-950 text-white hover:bg-black transition-all cursor-pointer shadow-xs disabled:opacity-50"
-              >
-                {resending ? (
-                  <>
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    Sending…
-                  </>
-                ) : (
-                  <>
-                    <Mail className="w-3.5 h-3.5" />
-                    Resend verification email
-                  </>
-                )}
-              </button>
+              {bannerCopy.canResend && (
+                <button
+                  onClick={handleResendVerification}
+                  disabled={resending}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-950 text-white hover:bg-black transition-all cursor-pointer shadow-xs disabled:opacity-50"
+                >
+                  {resending ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      Sending…
+                    </>
+                  ) : (
+                    <>
+                      <Mail className="w-3.5 h-3.5" />
+                      Resend verification email
+                    </>
+                  )}
+                </button>
+              )}
               {resendMessage && <span role="status" className="text-xs font-medium text-slate-500">{resendMessage}</span>}
             </div>
           </div>

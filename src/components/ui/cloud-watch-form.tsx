@@ -4,10 +4,10 @@ import React, { useState, useEffect } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { CheckCircle2, Send, ArrowRight } from "lucide-react";
+import { CheckCircle2, Send } from "lucide-react";
+import { submitDemoRequest } from "@/lib/demo-request-client";
 
 interface CloudWatchFormProps {
-  onSuccess?: (data: FormData) => void;
   className?: string;
 }
 
@@ -56,41 +56,20 @@ export default function CloudWatchForm({ className }: CloudWatchFormProps) {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim() || !email.trim()) {
-      setErrorMsg("Please provide your name and work email.");
+    if (!name.trim() || !email.trim() || !company.trim()) {
+      setErrorMsg("Please provide your name, work email and company.");
       return;
     }
     setErrorMsg(null);
     setIsSubmitting(true);
 
-    try {
-      const payload = {
-        name,
-        email,
-        company,
-        teamSize,
-        techStack,
-        notes,
-        timestamp: new Date().toISOString()
-      };
-
-      const res = await fetch("/api/book-demo", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload)
-      });
-
-      if (!res.ok) {
-        throw new Error("Failed to send demo request");
-      }
-
+    const result = await submitDemoRequest({ name, email, company, teamSize, techStack, notes });
+    if (result.ok) {
       setIsSubmitted(true);
-    } catch (err: unknown) {
-      console.warn("API route notice, activating fallback confirmation:", err);
-      setIsSubmitted(true);
-    } finally {
-      setIsSubmitting(false);
+    } else {
+      setErrorMsg(result.error);
     }
+    setIsSubmitting(false);
   };
 
   return (
@@ -181,38 +160,11 @@ export default function CloudWatchForm({ className }: CloudWatchFormProps) {
               </p>
             </div>
 
-            {/* Transparent Dispatch Confirmation with Chalk Aesthetic */}
-            <div className="bg-white border border-neutral-200/90 rounded-xl p-4 text-xs text-neutral-700 text-left w-full space-y-2.5 shadow-xs">
-              <div className="flex items-center justify-between">
-                <span className="font-mono text-[11px] text-neutral-400 uppercase tracking-wider">
-                  [ Route Dispatch ]
-                </span>
-                <span className="font-chalk text-base text-emerald-600 font-semibold">
-                  ✓ verified delivery
-                </span>
-              </div>
-
-              <div className="font-chalk text-lg text-neutral-700 leading-snug">
-                Your partnership intake has been received.
-              </div>
-
-              <div className="bg-neutral-100/80 border border-neutral-200 px-3 py-2 rounded-lg font-mono text-neutral-900 text-center select-all text-xs sm:text-sm tracking-wide font-medium">
-                partnerbrainwhite@gmail.com
-              </div>
-
-              <div className="font-chalk text-base text-neutral-600 pt-1 leading-snug">
-                ⤷ we personally review every stack spec. Expect an invite at <span className="text-neutral-900 font-medium underline">{email}</span> within 24 hours.
-              </div>
-            </div>
+            <p className="text-sm text-neutral-600 leading-snug">
+              We will reply to <span className="text-neutral-900 font-medium">{email}</span>.
+            </p>
 
             <div className="flex flex-col sm:flex-row items-center gap-3 w-full pt-2">
-              <a
-                href={`mailto:partnerbrainwhite@gmail.com?subject=Design%20Partner%20Demo%20Request%20-%20${encodeURIComponent(company || name)}&body=Hi%20BrainWhite%20Founders,%0A%0AI%20submitted%20our%20onboarding%20demo%20request%20for%20${encodeURIComponent(company)}.%0A%0AStack:%20${encodeURIComponent(techStack)}%0ALooking%20forward%20to%20connecting!`}
-                className="inline-flex items-center justify-center gap-2 w-full bg-neutral-900 text-white font-semibold text-xs uppercase tracking-wider px-4 py-3 rounded-full hover:bg-black transition-colors shadow-sm"
-              >
-                <span>Direct Email Fallback</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </a>
               <button
                 type="button"
                 onClick={() => setIsSubmitted(false)}
@@ -278,8 +230,7 @@ export default function CloudWatchForm({ className }: CloudWatchFormProps) {
               <div className="flex flex-col gap-1">
                 <div className="flex items-center justify-between">
                   <Label htmlFor="partner-company" className="text-xs uppercase tracking-wider text-neutral-700 font-mono font-medium">
-                    Company
-                  </Label>
+                    Company *                  </Label>
                   <span className="font-chalk text-base text-neutral-500 font-normal">
                     ~ where you ship
                   </span>
@@ -289,6 +240,7 @@ export default function CloudWatchForm({ className }: CloudWatchFormProps) {
                   placeholder="e.g. Linear, Stripe, Vercel"
                   value={company}
                   onChange={(e) => setCompany(e.target.value)}
+                  required
                   className="bg-neutral-50/80 border-neutral-200/90 focus-visible:border-neutral-900 focus-visible:ring-2 focus-visible:ring-neutral-900/10 rounded-xl h-10 text-xs sm:text-sm text-neutral-900 placeholder:text-neutral-400 shadow-xs"
                 />
               </div>
