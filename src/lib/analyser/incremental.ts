@@ -18,6 +18,8 @@ import { buildSymbolEdges, withSymbolIds, type FileFacts, type SymbolWithId } fr
 import { heuristicChunk } from "./summarise";
 import { isConfigFile, planSync, type ChangeSet } from "./sync-plan";
 import { fetchWithRetry, rateLimitHint } from "../github-fetch";
+import { githubRepoPath } from "../github-repo";
+import { SYNC_ERROR_TEXT, describeErrorForLog } from "./sync-error";
 
 export type FetchFile = (path: string) => Promise<string | null>;
 const SYMBOL_TYPES = ["CALLS", "REFERENCES", "EXTENDS", "IMPLEMENTS"];
@@ -35,10 +37,12 @@ function defaultFetch(repo: RepoRow, ref: string, token: string | null): FetchFi
       return fs.readFile(abs, "utf8").catch(() => null);
     };
   }
+  const repoPath = githubRepoPath(repo.location);
+  if (!repoPath) throw new Error("GitHub source must look like owner/name");
   const headers: Record<string, string> = { Accept: "application/vnd.github.raw", "User-Agent": "brainwhite" };
   if (token) headers.Authorization = `Bearer ${token}`;
   return async (p) => {
-    const url = `${process.env.GITHUB_API_BASE ?? "https://api.github.com"}/repos/${repo.location}/contents/${p.split("/").map(encodeURIComponent).join("/")}?ref=${encodeURIComponent(ref)}`;
+    const url = `${process.env.GITHUB_API_BASE ?? "https://api.github.com"}/repos/${repoPath}/contents/${p.split("/").map(encodeURIComponent).join("/")}?ref=${encodeURIComponent(ref)}`;
     const r = await fetchWithRetry(url, { headers });
     if (r.status === 404) return null;
     if (!r.ok) throw new Error(rateLimitHint(r) ?? `GitHub fetch failed for ${p} (${r.status})`);
@@ -60,7 +64,7 @@ export async function syncAuto(repoId: string, change: ChangeSet, fetchFile?: Fe
   try {
     return await runIncremental(repo, plan.mode === "noop" ? [] : plan.files, change, plan.reason, fetchFile);
   } catch (e) {
-    console.error(`[sync] ${repo.location}: incremental failed, falling back to full sync:`, e);
+    console.error(`[sync] ${repo.location}: incremental failed, falling back to full sync:`, describeErrorForLog(e));
     return syncRepository(repoId);
   }
 }
@@ -225,9 +229,8 @@ async function runIncremental(repo: RepoRow & { lastSyncedSha: string | null }, 
     });
     return run.id;
   } catch (e) {
-    const msg = e instanceof Error ? e.message : String(e);
     await db.repository.update({ where: { id: repoId }, data: { syncStatus: "FAILED" } });
-    await db.syncRun.update({ where: { id: run.id }, data: { status: "FAILED", finishedAt: new Date(), error: msg, progress: "Incremental failed, falling back to a full sync" } });
+    await db.syncRun.update({ where: { id: run.id }, data: { status: "FAILED", finishedAt: new Date(), error: SYNC_ERROR_TEXT.incremental, progress: "Incremental failed, falling back to a full sync" } });
     throw e; // syncAuto catches this and runs the full sync
   }
 }

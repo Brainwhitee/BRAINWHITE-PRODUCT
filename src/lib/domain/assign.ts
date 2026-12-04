@@ -1,6 +1,7 @@
 import { db, type DbClient } from "../db";
 import { notify, sendEmail } from "../mailer";
 import { orgMentorOrNull } from "./org-refs";
+import { appUrl } from "../config";
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -37,7 +38,7 @@ export async function createAssignment(opts: {
 
   await sendEmail(
     opts.orgId, user.email, `New learning path: ${path.title}`,
-    `${opts.assignerName} assigned you "${path.title}", starting ${opts.startDate.toDateString()}.\n${opts.message ?? ""}\n\nOpen: ${process.env.APP_URL}/learn`,
+    `${opts.assignerName} assigned you "${path.title}", starting ${opts.startDate.toDateString()}.\n${opts.message ?? ""}\n\nOpen: ${appUrl()}/learn`,
     { client: c },
   );
   await notify(user.id, "New learning path assigned", path.title, c);

@@ -15,6 +15,9 @@ import { notify, sendEmail } from "@/lib/mailer";
 import { rateLimitDb } from "@/lib/rate-limit";
 import { syncRepository } from "@/lib/analyser/pipeline";
 import { createAssignment } from "@/lib/domain/assign";
+import { candidateLandingPath } from "@/lib/domain/github-gate";
+import { parseGithubRepo } from "@/lib/github-repo";
+import { rotateInviteToken } from "@/lib/domain/invitations";
 import {
   issueEmailVerification,
   signupTx,
@@ -24,7 +27,7 @@ import {
   verifyEmailWithToken,
 } from "@/lib/domain/auth";
 
-export type FormState = { error?: string; success?: boolean; home?: string; emailSent?: boolean; message?: string } | undefined;
+export type FormState = { error?: string; success?: boolean; home?: string; emailSent?: boolean; message?: string; inviteLink?: string } | undefined;
 
 // Best-effort client IP for rate limiting (proxy headers first).
 async function clientIp(): Promise<string> {
@@ -120,6 +123,7 @@ async function issueInvite(
   inviterName: string,
   email: string,
   role: string,
+  carry: { pathId?: string | null; startDate?: Date | null } = {},
 ) {
   const token = newToken();
   await client.invitation.create({
@@ -128,6 +132,8 @@ async function issueInvite(
       email,
       role,
       invitedBy: inviterId,
+      pathId: carry.pathId ?? null,
+      startDate: carry.startDate ?? null,
       tokenHash: sha256(token),
       expiresAt: new Date(Date.now() + INVITE_TTL_MS),
     },
@@ -166,9 +172,29 @@ export async function resendInvite(fd: FormData) {
   const inv = await db.invitation.findFirst({ where: { id: String(fd.get("id")), orgId: me.orgId } });
   if (!inv || inv.status === "ACCEPTED") return;
   await db.invitation.update({ where: { id: inv.id }, data: { status: "REVOKED" } });
-  await issueInvite(db, me.orgId, me.org.name, me.id, me.name, inv.email, inv.role);
+  // Keep the assigned path and start date so the joiner still lands on their onboarding.
+  // A path deleted since the original invite is dropped rather than failing the accept later.
+  const path = inv.pathId
+    ? await db.learningPath.findFirst({ where: { id: inv.pathId, orgId: me.orgId }, select: { id: true } })
+    : null;
+  await issueInvite(db, me.orgId, me.org.name, me.id, me.name, inv.email, inv.role, {
+    pathId: path?.id ?? null,
+    startDate: path ? inv.startDate : null,
+  });
   await audit(me.orgId, me.id, "invite.resent", inv.email);
   revalidatePath("/team");
+}
+
+// "Copy link": raw tokens are never stored, so this rotates the token and returns a fresh link once.
+export async function regenerateInviteLink(invitationId: string): Promise<{ link?: string; error?: string }> {
+  const me = await requirePermission("members:invite");
+  const id = z.string().min(1).max(64).safeParse(invitationId);
+  if (!id.success) return { error: "Invalid invitation." };
+  const token = await rotateInviteToken(me.orgId, id.data);
+  if (!token) return { error: "This invitation is no longer pending." };
+  await audit(me.orgId, me.id, "invite.link-copied", id.data);
+  revalidatePath("/team");
+  return { link: `${appUrl()}/invite/${token}` };
 }
 
 export async function acceptInvite(token: string, _: FormState, fd: FormData): Promise<FormState> {
@@ -181,34 +207,40 @@ export async function acceptInvite(token: string, _: FormState, fd: FormData): P
   if (password.length < 8) return { error: "Password must be at least 8 characters" };
   if (await db.user.findUnique({ where: { email: inv.email } })) return { error: "Account already exists. Log in instead." };
 
-  // Email is locked to the invited address and verified automatically through private invite token
-  const user = await db.user.create({
-    data: {
-      orgId: inv.orgId,
-      name,
-      email: inv.email,
-      role: inv.role,
-      passwordHash: await bcrypt.hash(password, 12),
-      emailVerifiedAt: new Date(),
-    },
-  });
-  await db.invitation.update({ where: { id: inv.id }, data: { status: "ACCEPTED" } });
+  // Email is locked to the invited address and verified automatically through private invite token.
+  // User, invitation status and path assignment commit together: if any step fails nothing is kept and
+  // the invite stays PENDING, so the person can retry or the manager can resend.
+  const passwordHash = await bcrypt.hash(password, 12);
+  let user;
+  try {
+    user = await db.$transaction(async (tx) => {
+      const claimed = await tx.invitation.updateMany({ where: { id: inv.id, status: "PENDING" }, data: { status: "ACCEPTED" } });
+      if (claimed.count !== 1) throw new Error("Invitation already used");
+      const created = await tx.user.create({
+        data: { orgId: inv.orgId, name, email: inv.email, role: inv.role, passwordHash, emailVerifiedAt: new Date() },
+      });
+      if (inv.pathId) {
+        const inviter = await tx.user.findFirst({ where: { id: inv.invitedBy, orgId: inv.orgId } });
+        await createAssignment({
+          orgId: inv.orgId,
+          userId: created.id,
+          pathId: inv.pathId,
+          startDate: inv.startDate ?? new Date(),
+          mentorId: null,
+          assignerName: inviter?.name ?? "Your manager",
+          client: tx,
+        });
+      }
+      return created;
+    }, { timeout: 20_000 });
+  } catch (err) {
+    console.error("[invite] accept failed:", err instanceof Error ? err.message : "unknown error");
+    return { error: "We could not finish creating your account. Ask your manager to resend the invite." };
+  }
   await audit(inv.orgId, user.id, "invite.accepted", inv.email);
   await notify(inv.invitedBy, "Invite accepted", `${name} (${inv.email}) joined.`);
-
-  if (inv.pathId) {
-    const inviter = await db.user.findUnique({ where: { id: inv.invitedBy } });
-    await createAssignment({
-      orgId: inv.orgId,
-      userId: user.id,
-      pathId: inv.pathId,
-      startDate: inv.startDate ?? new Date(),
-      mentorId: null,
-      assignerName: inviter?.name ?? "Your manager",
-    });
-  }
   await createSession(user.id);
-  redirect(inv.role === "CANDIDATE" ? "/connect-github" : "/dashboard");
+  redirect(inv.role === "CANDIDATE" ? candidateLandingPath() : "/dashboard");
 }
 
 // ---------- Members ----------
@@ -248,7 +280,9 @@ export async function addRepository(_: FormState, fd: FormData): Promise<FormSta
     })
     .safeParse({ ...Object.fromEntries(fd), branch: String(fd.get("branch") || "main") });
   if (!p.success) return { error: "Fill in project name, source and location" };
-  const { projectName, source, location, branch } = p.data;
+  const { projectName, source, branch } = p.data;
+  const location = p.data.location.trim();
+  if (source === "github" && !parseGithubRepo(location)) return { error: "GitHub location must look like owner/name" };
   if (source === "local" && process.env.ALLOW_LOCAL_REPOS !== "true") return { error: "Local folders are disabled on this server" };
 
   let project = await db.project.findFirst({ where: { orgId: me.orgId, name: projectName } });

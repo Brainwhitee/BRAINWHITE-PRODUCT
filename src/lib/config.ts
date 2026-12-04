@@ -80,6 +80,14 @@ function intFromEnv(name: string, fallback: number, max: number): number {
 export const maxLlmSummaries = () => intFromEnv("MAX_LLM_SUMMARIES", 26, 500);
 export const maxLlmModuleSummaries = () => intFromEnv("MAX_LLM_MODULE_SUMMARIES", 25, 500);
 
+export const CRON_SECRET_MIN_LENGTH = 32;
+// Shared secret for scheduled endpoints (/api/cron/* and /api/jobs/run). Unset or shorter than 32 chars
+// counts as not configured, so those endpoints fail closed.
+export function cronSecret(): string | null {
+  const raw = (process.env.CRON_SECRET ?? "").trim();
+  return raw.length >= CRON_SECRET_MIN_LENGTH ? raw : null;
+}
+export const isCronConfigured = () => cronSecret() !== null;
 // Inbox that receives public "book a demo" requests. Null = not configured (the route then
 // answers with an honest "not configured" error instead of pretending the request was sent).
 export function demoRequestRecipient(): string | null {

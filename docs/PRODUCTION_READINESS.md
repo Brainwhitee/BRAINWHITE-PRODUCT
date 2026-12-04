@@ -7,9 +7,9 @@ Agents: read this before every task and update it when you change anything below
 - [x] Real email provider in src/lib/mailer.ts (invites, verification, password reset).
 - [x] Email verification + password reset flows.
 - [x] Rate limiting on login, signup, reset, chat and other expensive endpoints.
-- [ ] Background work not tied to in-process timers: replace src/instrumentation.ts
-      scheduler + `void syncRepository` with Vercel Cron routes + a job queue/status table;
-      handle jobs stuck in RUNNING.
+- [ ] Background work not tied to in-process timers: `/api/cron/tick` runs reminders/reports and
+      `/api/jobs/run` runs the durable `Job` queue with lease-based recovery. Still open: move
+      `void syncRepository` onto the job queue and configure a production schedule for `/api/jobs/run`.
 - [x] Demo accounts removed from production; seed only runs in dev. ALLOW_LOCAL_REPOS=false.
 - [x] Fresh ENCRYPTION_KEY and GITHUB_WEBHOOK_SECRET generated for production.
 - [ ] Handout storage on object storage (S3/R2/Vercel Blob), not local disk.
@@ -21,6 +21,7 @@ Agents: read this before every task and update it when you change anything below
 |---|---|---|---|
 | DATABASE_URL | yes | Neon/Supabase/Vercel Postgres | app refuses to start |
 | ENCRYPTION_KEY | yes | `openssl rand -hex 32` (exactly 64 hex chars) | app refuses to start (checked in src/instrumentation-node.ts); no fallback key exists. Rotating it makes stored GitHub PATs unreadable, so orgs must re-save them |
+| CRON_SECRET | yes (min 32 chars) | `openssl rand -hex 32`; set on Vercel Production. Vercel Cron sends it automatically as `Authorization: Bearer <CRON_SECRET>` | `/api/cron/tick` and `/api/jobs/run` answer 503, so scheduled reminders, reports and jobs never run in production |
 | APP_URL | yes | your production URL | email links break |
 | GITHUB_WEBHOOK_SECRET | yes | you choose, set in GitHub webhook | webhook rejected |
 | AUTO_SYNC_ON_PUSH | no | set to `true` to enable | off: pushes do not trigger a sync (default, safe on deploy) |
@@ -31,6 +32,31 @@ Agents: read this before every task and update it when you change anything below
 | Google OAuth id/secret | optional | Google Cloud Console | Google button shows "not configured" |
 | Email provider key (RESEND_API_KEY) | yes | Resend/SMTP | "email not configured" state |
 | DEMO_REQUEST_TO | yes (for /book-demo) | any mailbox you own, e.g. your founders' shared inbox | /book-demo returns 503 "not configured"; no email is sent |
+
+### Durable job runner (/api/jobs/run)
+- `GET|POST /api/jobs/run` claims due rows of the `Job` table (src/lib/domain/jobs.ts), runs the handler registered for each
+  type (src/lib/jobs/runner.ts) and records the result. Auth uses the same `CRON_SECRET` as `/api/cron/tick`: 503 when it is
+  unset or under 32 chars, 401 when the bearer token does not match.
+- Invoke from Vercel Cron or any external scheduler sending `POST https://<APP_URL>/api/jobs/run` with the bearer header,
+  every 1 to 5 minutes. No schedule is added for this route yet.
+- Per invocation: up to 20 jobs and 270 s (`maxDuration` 300 needs Pro; on Hobby lower both in the route); no new job starts in
+  the last 30 s. A job cut off by a timeout or crash is retried after its 5 minute lease expires, with exponential backoff
+  (30 s doubling to 1 h) and 5 attempts by default, then FAILED.
+- Handlers must be idempotent (at-least-once delivery) and short; split long work into small jobs that record progress. The
+  registry is empty today; moving syncRepository onto it is the next PR. Not included: UI to list and retry failed jobs.
+
+### Scheduled jobs (cron)
+- Production runs reminders and reports through `GET|POST /api/cron/tick`. vercel.json schedules it once a day
+  (06:00 UTC), because Vercel Hobby rejects any deploy whose crons run more often than daily. The in-process
+  `setInterval` in src/instrumentation-node.ts runs only when NODE_ENV is not `production`.
+- With the daily schedule, 24h reminders and overdue alerts can be up to a day late. For a 15-minute cadence either
+  move to Vercel Pro and set the schedule back to `*/15 * * * *`, or keep the daily entry and add an external
+  scheduler that sends `POST https://<APP_URL>/api/cron/tick` with `Authorization: Bearer <CRON_SECRET>` every
+  15 minutes.
+- Concurrent ticks: reminder flags are claimed atomically, so overlapping ticks do not double-send reminders.
+  Overdue alerts (in-app notifications only) and weekly/final reports have no claim, so two ticks running at the
+  same moment can duplicate them, and a duplicate report also sends a duplicate email. Sequential ticks are safe.
+  Fixing this needs a schema change (follow-up).
 
 ## C. Release checklist (per deploy)
 1. CI green on the PR; CodeRabbit comments resolved.
