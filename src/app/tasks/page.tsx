@@ -4,6 +4,7 @@ import { db } from "@/lib/db";
 import { can } from "@/lib/rbac";
 import { Shell } from "@/components/Shell";
 import { ActionForm, inputCls } from "@/components/ActionForm";
+import { isOrgGithubConnected } from "@/lib/domain/github-connected";
 import { assignTask, createTask } from "./actions";
 import { CheckSquare, Plus, GitPullRequest, Calendar, Clock, GitBranch } from "lucide-react";
 
@@ -109,11 +110,10 @@ export default async function Tasks({ searchParams }: { searchParams: Promise<{ 
       : Promise.resolve([]),
   ]);
   const people = new Map(usersList.map((u) => [u.id, u.name]));
-  // Assignable = active assignments of active candidates; the server action re-checks all of this.
+// Assignable = active assignments of active candidates; the server action re-checks all of this.
   const activeCandidates = new Set(usersList.filter((u) => u.role === "CANDIDATE" && u.status === "ACTIVE").map((u) => u.id));
   const assignable = activeAssignments.filter((a) => activeCandidates.has(a.userId));
-  const org = await db.organisation.findUnique({ where: { id: me.orgId }, select: { githubInstallationId: true, githubTokenEnc: true } });
-  const githubConnected = Boolean(org?.githubInstallationId || org?.githubTokenEnc || process.env.GITHUB_TOKEN);
+  const githubConnected = await isOrgGithubConnected(me.orgId);
 
   return (
     <Shell user={me}>
