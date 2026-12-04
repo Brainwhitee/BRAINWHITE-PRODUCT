@@ -99,14 +99,14 @@ export default async function Dashboard({
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
         {/* Metric 1: Active Members */}
         <div className="relative overflow-hidden rounded-2xl bg-white p-5 border border-slate-200/80 shadow-xs hover:shadow-md transition-shadow">
-          <div className="w-10 h-10 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center font-bold">
+          <div className="w-10 h-10 rounded-xl bg-slate-100 text-slate-700 flex items-center justify-center font-bold">
             <Users className="size-5" />
           </div>
           <div className="mt-4">
             <div className="text-2xl font-bold text-slate-950 tracking-tight">{members}</div>
             <div className="text-xs font-semibold text-slate-500 mt-0.5">Active Team Members</div>
           </div>
-          <div className="mt-3 pt-3 border-t border-slate-100 text-[11px] text-slate-500 flex items-center justify-between">
+          <div className="mt-3 pt-3 border-t border-slate-100 text-xs text-slate-500 flex items-center justify-between">
             <span>Engineering Org</span>
             <span className="font-semibold text-slate-700">{userMap.size} total accounts</span>
           </div>
@@ -114,14 +114,14 @@ export default async function Dashboard({
 
         {/* Metric 2: Active Onboardings */}
         <div className="relative overflow-hidden rounded-2xl bg-white p-5 border border-slate-200/80 shadow-xs hover:shadow-md transition-shadow">
-          <div className="w-10 h-10 rounded-xl bg-purple-50 text-purple-600 flex items-center justify-center font-bold">
+          <div className="w-10 h-10 rounded-xl bg-slate-100 text-slate-700 flex items-center justify-center font-bold">
             <Rocket className="size-5" />
           </div>
           <div className="mt-4">
             <div className="text-2xl font-bold text-slate-950 tracking-tight">{rows.length}</div>
             <div className="text-xs font-semibold text-slate-500 mt-0.5">Active Onboardings</div>
           </div>
-          <div className="mt-3 pt-3 border-t border-slate-100 text-[11px] text-slate-500 flex items-center justify-between">
+          <div className="mt-3 pt-3 border-t border-slate-100 text-xs text-slate-500 flex items-center justify-between">
             <span>Assigned paths</span>
             <span className="font-semibold text-slate-700">{paths.length} available</span>
           </div>
@@ -138,7 +138,7 @@ export default async function Dashboard({
             </div>
             <div className="text-xs font-semibold text-slate-500 mt-0.5">Learners to check in with</div>
           </div>
-          <div className="mt-3 pt-3 border-t border-slate-100 text-[11px] text-slate-500 flex items-center justify-between">
+          <div className="mt-3 pt-3 border-t border-slate-100 text-xs text-slate-500 flex items-center justify-between">
             <span>Past due or inactive</span>
             <Link href="/dashboard?risk=1" className="font-semibold text-indigo-700 hover:underline">
               Show these →
@@ -148,14 +148,14 @@ export default async function Dashboard({
 
         {/* Metric 4: Pending Invites */}
         <div className="relative overflow-hidden rounded-2xl bg-white p-5 border border-slate-200/80 shadow-xs hover:shadow-md transition-shadow">
-          <div className="w-10 h-10 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center font-bold">
+          <div className="w-10 h-10 rounded-xl bg-slate-100 text-slate-700 flex items-center justify-center font-bold">
             <MailCheck className="size-5" />
           </div>
           <div className="mt-4">
             <div className="text-2xl font-bold text-slate-950 tracking-tight">{pending}</div>
             <div className="text-xs font-semibold text-slate-500 mt-0.5">Pending Invitations</div>
           </div>
-          <div className="mt-3 pt-3 border-t border-slate-100 text-[11px] text-slate-500 flex items-center justify-between">
+          <div className="mt-3 pt-3 border-t border-slate-100 text-xs text-slate-500 flex items-center justify-between">
             <span>Awaiting acceptance</span>
             <Link href="/team" className="font-semibold text-indigo-700 hover:underline">
               Manage team →
@@ -232,7 +232,7 @@ export default async function Dashboard({
             </Link>
             <Link
               href="/dashboard?risk=1"
-              className={`px-3 py-1.5 rounded-lg font-semibold transition-colors flex items-center gap-1.5 ${
+              className={`px-3 py-1.5 rounded-lg font-semibold transition-colors ${
                 sp.risk === "1"
                   ? "bg-black text-white shadow-2xs"
                   : "bg-slate-100 text-slate-600 hover:bg-slate-200"
@@ -259,7 +259,7 @@ export default async function Dashboard({
         {/* Responsive Table */}
         <div className="overflow-x-auto">
           <table className="w-full text-left text-sm">
-            <thead className="bg-slate-50/80 text-[11px] font-bold uppercase tracking-wider text-slate-500 border-b border-slate-100">
+            <thead className="bg-slate-50/80 text-xs font-bold uppercase tracking-wider text-slate-500 border-b border-slate-100">
               <tr>
                 <th className="px-4 py-3.5">Learner</th>
                 <th className="px-4 py-3.5">Assigned Track</th>
@@ -313,7 +313,7 @@ export default async function Dashboard({
                               {candidateName}
                             </Link>
                             {candidate?.githubUsername && (
-                              <span className="text-[11px] text-slate-400">
+                              <span className="text-xs text-slate-500">
                                 @{candidate.githubUsername}
                               </span>
                             )}
@@ -326,9 +326,6 @@ export default async function Dashboard({
                         <div className="font-medium text-slate-800 truncate max-w-[180px]">
                           {a.path.title}
                         </div>
-                        <span className="text-[10px] font-semibold text-slate-500 uppercase tracking-wider">
-                          v{a.path.version}
-                        </span>
                       </td>
 
                       {/* Progress Bar */}
@@ -339,13 +336,7 @@ export default async function Dashboard({
                           </div>
                           <div className="h-1.5 w-full bg-slate-100 rounded-full overflow-hidden">
                             <div
-                              className={`h-full rounded-full transition-all duration-500 ${
-                                m.learning.completionPct >= 80
-                                  ? "bg-emerald-500"
-                                  : m.learning.completionPct >= 40
-                                  ? "bg-blue-500"
-                                  : "bg-amber-500"
-                              }`}
+                              className="h-full rounded-full bg-slate-900 transition-all duration-500"
                               style={{ width: `${m.learning.completionPct}%` }}
                             />
                           </div>
@@ -354,23 +345,13 @@ export default async function Dashboard({
 
                       {/* Tasks Done */}
                       <td className="px-4 py-3 text-xs font-semibold text-slate-700">
-                        <span className="px-2 py-0.5 rounded-md bg-slate-100 border border-slate-200/60">
-                          {m.tasks.done} / {m.tasks.total}
-                        </span>
+                        {m.tasks.done} / {m.tasks.total}
                       </td>
 
                       {/* On-Time Rate */}
                       <td className="px-4 py-3 text-xs">
                         {m.tasks.onTimeRatePct != null ? (
-                          <span
-                            className={`font-semibold px-2 py-0.5 rounded-md ${
-                              m.tasks.onTimeRatePct >= 80
-                                ? "bg-emerald-50 text-emerald-700 border border-emerald-200/50"
-                                : "bg-amber-50 text-amber-700 border border-amber-200/50"
-                            }`}
-                          >
-                            {m.tasks.onTimeRatePct}%
-                          </span>
+                          <span className="font-semibold text-slate-950">{m.tasks.onTimeRatePct}%</span>
                         ) : (
                           <span className="text-slate-400">-</span>
                         )}

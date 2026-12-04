@@ -1,9 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useTransition, type FormEvent } from "react";
 import { Panel, PanelGroup, PanelResizeHandle } from "react-resizable-panels";
+import { askMentor } from "@/app/learn/actions";
 
-type Citation = { n: number; kind: string; repoId?: string; path: string; start: number; end: number; title: string };
+// commit = short sha of the analysed commit the cited lines come from (absent for handouts and older messages)
+type Citation = { n: number; kind: string; repoId?: string; path: string; start: number; end: number; title: string; commit?: string };
 type Selection = { text: string; start: number; end: number };
 // retry is set only on client-side error messages; they are never persisted.
 type Msg = {
@@ -97,7 +99,13 @@ export function Workspace(p: WorkspaceProps) {
   const [msgs, setMsgs] = useState<Msg[]>(p.history);
   const [busy, setBusy] = useState(false);
   const [input, setInput] = useState("");
+  // prefilled question for the inline "Ask my mentor" form; null = form closed
+  const [mentorDraft, setMentorDraft] = useState<string | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
+  const questionBefore = (id: string) => {
+    const i = msgs.findIndex((x) => x.id === id);
+    return msgs.slice(0, i).reverse().find((x) => x.role === "user")?.content ?? "";
+  };
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [msgs, busy]);
@@ -214,8 +222,9 @@ export function Workspace(p: WorkspaceProps) {
                   {m.citations.length > 0 && (
                     <div className="mt-1 flex flex-wrap gap-1">
                       {m.citations.map((c) => (
-                        <button key={c.n} onClick={() => openCitation(c)} className="rounded border px-1.5 py-0.5 text-xs text-indigo-700 hover:bg-indigo-50" title={c.title}>
+                        <button key={c.n} onClick={() => openCitation(c)} className="rounded border px-1.5 py-0.5 text-xs text-indigo-700 hover:bg-indigo-50" title={c.commit ? `${c.title} · analysed at commit ${c.commit}` : c.title}>
                           [{c.n}] {c.path.split("/").pop()}{c.kind === "code" ? `:${c.start}` : ""}
+                          {c.commit && <span className="font-mono text-slate-500"> @ {c.commit}</span>}
                         </button>
                       ))}
                     </div>
@@ -233,6 +242,9 @@ export function Workspace(p: WorkspaceProps) {
                           setMsgs((all) => all.map((x) => (x.id === m.id ? { ...x, feedback: v } : x)));
                         }}>{v === 1 ? "👍" : "👎"}</button>
                       ))}
+                      {!p.preview && (
+                        <button className="ml-auto text-slate-500 underline hover:text-slate-900" onClick={() => setMentorDraft(questionBefore(m.id))}>Ask my mentor</button>
+                      )}
                     </div>
                   )}
                 </div>
@@ -244,10 +256,56 @@ export function Workspace(p: WorkspaceProps) {
               <input value={input} onChange={(e) => setInput(e.target.value)} placeholder="Ask about this code…" className="flex-1 rounded border px-2 py-1.5 text-sm" />
               <button disabled={busy} className="rounded bg-indigo-600 px-3 text-sm text-white disabled:opacity-50">Ask</button>
             </form>
+            {!p.preview && (mentorDraft === null ? (
+              <div className="px-2 pb-2 text-xs">
+                <button className="text-slate-500 underline hover:text-slate-900" onClick={() => setMentorDraft(input || [...msgs].reverse().find((x) => x.role === "user")?.content || "")}>
+                  Ask my mentor
+                </button>
+              </div>
+            ) : (
+              <AskMentorForm key={mentorDraft} assignmentId={p.assignmentId} itemId={p.itemId} initial={mentorDraft} onClose={() => setMentorDraft(null)} />
+            ))}
           </div>
         </Panel>
       </PanelGroup>
     </div>
+  );
+}
+
+function AskMentorForm({ assignmentId, itemId, initial, onClose }: { assignmentId: string; itemId: string; initial: string; onClose: () => void }) {
+  const [text, setText] = useState(initial);
+  const [pending, start] = useTransition();
+  const [result, setResult] = useState<{ sent?: string; error?: string } | null>(null);
+  function submit(e: FormEvent) {
+    e.preventDefault();
+    if (!text.trim() || pending) return;
+    start(async () => {
+      try {
+        const r = await askMentor({ assignmentId, itemId, question: text });
+        setResult(r.ok ? { sent: r.mentorName } : { error: r.error });
+      } catch {
+        setResult({ error: "Could not send your question. Check your connection and try again." });
+      }
+    });
+  }
+  if (result?.sent)
+    return (
+      <div className="flex items-center justify-between gap-2 border-t px-2 py-2 text-xs text-slate-700">
+        <span>Sent to {result.sent}. They will see your question and a link to this lesson.</span>
+        <button className="text-slate-500 underline" onClick={onClose}>Close</button>
+      </div>
+    );
+  return (
+    <form onSubmit={submit} className="space-y-1.5 border-t p-2 text-xs">
+      <label htmlFor="ask-mentor" className="block text-slate-700">Ask my mentor</label>
+      <textarea id="ask-mentor" value={text} onChange={(e) => setText(e.target.value)} maxLength={2000} rows={3}
+        placeholder="What do you need help with?" className="w-full rounded border px-2 py-1.5 text-sm" />
+      {result?.error && <p className="text-slate-700">{result.error}</p>}
+      <div className="flex gap-3">
+        <button disabled={pending || !text.trim()} className="rounded bg-slate-900 px-3 py-1 text-white disabled:opacity-50">{pending ? "Sending…" : "Send to mentor"}</button>
+        <button type="button" className="text-slate-500 underline" onClick={onClose}>Cancel</button>
+      </div>
+    </form>
   );
 }
 

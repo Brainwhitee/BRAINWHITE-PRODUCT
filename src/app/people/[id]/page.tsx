@@ -33,9 +33,9 @@ export default async function PersonDetail({ params }: { params: Promise<{ id: s
   const ev: Ev[] = [];
   const items = new Map(a.path.sections.flatMap((s) => s.items).map((i) => [i.id, i.title]));
   for (const p of await db.progressEvent.findMany({ where: { assignmentId: a.id, type: { in: ["COMPLETED", "OPENED"] } } }))
-    ev.push({ at: p.ts, text: `${p.type === "COMPLETED" ? "✅ Completed" : "👀 Opened"}: ${items.get(p.itemId)}` });
-  for (const g of await db.githubEvent.findMany({ where: { orgId: me.orgId, userId: a.userId } })) ev.push({ at: g.ts, text: `🐙 ${g.summary}` });
-  for (const t of a.tasks) for (const h of JSON.parse(t.history) as { status: string; why: string; at: string }[]) ev.push({ at: new Date(h.at), text: `📋 ${t.task.title} → ${h.status.toLowerCase().replace(/_/g, " ")} (${h.why})` });
+    ev.push({ at: p.ts, text: `${p.type === "COMPLETED" ? "Completed" : "Opened"}: ${items.get(p.itemId)}` });
+  for (const g of await db.githubEvent.findMany({ where: { orgId: me.orgId, userId: a.userId } })) ev.push({ at: g.ts, text: `GitHub: ${g.summary}` });
+  for (const t of a.tasks) for (const h of JSON.parse(t.history) as { status: string; why: string; at: string }[]) ev.push({ at: new Date(h.at), text: `Task: ${t.task.title} → ${h.status.toLowerCase().replace(/_/g, " ")} (${h.why})` });
   ev.sort((x, y) => y.at.getTime() - x.at.getTime());
   const prs = a.tasks.flatMap((t) => t.prs);
   const Section = ({ title, children }: { title: string; children: React.ReactNode }) => (

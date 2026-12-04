@@ -54,7 +54,7 @@ export default async function Tasks({ searchParams }: { searchParams: Promise<{ 
                   <span className="text-xs font-bold uppercase tracking-wider text-slate-600">
                     {label(c)}
                   </span>
-                  <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-white text-slate-700 border border-slate-200 shadow-2xs">
+                  <span className="text-xs font-semibold text-slate-500">
                     {colTasks.length}
                   </span>
                 </div>
@@ -75,8 +75,8 @@ export default async function Tasks({ searchParams }: { searchParams: Promise<{ 
                           <span>{t.dueAt.toLocaleDateString("en-US", { month: "short", day: "numeric" })}</span>
                         </span>
                         {t.prs[0]?.qualityScore != null && (
-                          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200/50">
-                            <GitPullRequest className="size-2.5" />
+                          <span className="inline-flex items-center gap-1 font-semibold text-slate-700">
+                            <GitPullRequest className="size-3 text-slate-400" />
                             <span>{t.prs[0].scoreOverride ?? t.prs[0].qualityScore}</span>
                           </span>
                         )}
@@ -221,8 +221,8 @@ export default async function Tasks({ searchParams }: { searchParams: Promise<{ 
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div className="flex items-center gap-2.5">
                 <span className="font-bold text-slate-900 text-sm">{t.title}</span>
-                {t.issueNumber && t.issueUrl && (
-                  <span className="text-[11px] font-mono font-semibold text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded">
+{t.issueNumber && t.issueUrl && (
+                  <span className="text-xs font-mono text-slate-500">
                     #{t.issueNumber}
                   </span>
                 )}
@@ -238,7 +238,7 @@ export default async function Tasks({ searchParams }: { searchParams: Promise<{ 
             </div>
 
             <div className="mt-3 pt-3 border-t border-slate-100">
-              <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-1.5">
+              <div className="text-xs font-semibold text-slate-500 mb-1.5">
                 Assigned Candidates
               </div>
               <ul className="space-y-1.5">
