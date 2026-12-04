@@ -10,6 +10,8 @@ import { setTaskStatus, processGithubEvent } from "@/lib/domain/github";
 import { createIssueForTask, parseIssueUrl } from "@/lib/domain/issues";
 import { orgMentorOrNull, orgRepoOrNull, orgReviewerOrNull } from "@/lib/domain/org-refs";
 import { notify } from "@/lib/mailer";
+import { assignTaskToCandidate, type AssignTaskResult } from "@/lib/domain/assign";
+import { Prisma } from "@prisma/client";
 import type { FormState } from "../actions";
 
 const DAY = 86400_000;
@@ -56,6 +58,27 @@ export async function createTask(_: FormState, fd: FormData): Promise<FormState>
   }
   await audit(me.orgId, me.id, "task.created", task.id);
   revalidatePath("/tasks");
+}
+
+export async function assignTask(_: FormState, fd: FormData): Promise<FormState> {
+  const me = await requirePermission("paths:manage");
+  const p = z.object({ taskId: z.string().min(1).max(64), assignmentId: z.string().min(1).max(64) }).safeParse(Object.fromEntries(fd));
+  if (!p.success) return { error: "Choose a person to assign" };
+  let r: AssignTaskResult;
+  try {
+    r = await assignTaskToCandidate({ orgId: me.orgId, ...p.data });
+  } catch (e) {
+    // Serializable conflict: a concurrent request touched the same rows. Nothing was written.
+    if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2034") return { error: "Another change was saved at the same time. Try again." };
+    throw e;
+  }
+  if (!r.ok) {
+    if (r.error === "ALREADY_ASSIGNED") return { error: "This person already has this task" };
+    return { error: r.error === "TASK_NOT_FOUND" ? "Unknown task" : "Choose an active candidate from your organisation" };
+  }
+  await audit(me.orgId, me.id, "task.assigned", `${p.data.taskId}:${r.userId}`);
+  revalidatePath("/tasks");
+  return { success: true, message: "Task assigned" };
 }
 
 export async function setBlocked(fd: FormData) {
