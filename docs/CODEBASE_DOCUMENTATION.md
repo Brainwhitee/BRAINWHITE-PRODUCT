@@ -379,11 +379,11 @@ Estimated reading time: 1 minute per 25 lines.
 
 #### `summarise.ts` — Chunk and module summarisation
 
-**Exports:** `heuristicChunk(...)`, `summariseChunk(...)`, `summariseRollup(...)`, `buildConceptualModuleSummary(...)`
+**Exports:** `heuristicChunk(...)`, `moduleFactSummary(...)`, `summariseModules(...)`, `summariseRollup(...)`
 
 Two-tier strategy:
-1. **Heuristic (always available):** Structural templates filled from symbol names, kinds, file path, and line counts. Deterministic and free.
-2. **LLM (when configured):** Calls `callAi()` for the top chunks per module, capped by `MAX_LLM_SUMMARIES` (default 15). The LLM is prompted to write 2–3 technical sentences as a principal engineer. If the LLM times out or fails twice, the heuristic is used for remaining chunks.
+1. **Factual (always available):** Chunk and module summaries state only what the analyser saw: file count and languages, top-level symbol names, the code's own doc comment, most-imported files and import edges to other modules. Nothing is inferred from folder names. Deterministic and free.
+2. **LLM (when configured):** Calls `callAi()` for up to `MAX_LLM_MODULE_SUMMARIES` modules (default 25, largest and most-imported first) plus one repository summary, all capped by `MAX_LLM_SUMMARIES` (default 26). The prompt lists only file paths, symbol names and import relations and tells the model not to invent purpose. After two failed calls the factual summaries are kept for the rest.
 
 #### `pipeline.ts` — Orchestrator
 
@@ -806,7 +806,8 @@ All variables are optional unless marked **required**. The app starts and runs w
 | `RESEND_API_KEY` | no | — | [Resend](https://resend.com) API key. Without it, emails log to the terminal |
 | `FROM_EMAIL` | no | `BrainWhite <onboarding@brainwhite.com>` | From address for outgoing emails |
 | `DISABLE_SCHEDULER` | no | `false` | Set `true` to suppress the 15-min background job timer |
-| `MAX_LLM_SUMMARIES` | no | `15` | Maximum LLM calls per repository sync for chunk summaries |
+| `MAX_LLM_SUMMARIES` | no | `26` | Hard cap on AI summary calls per full repository sync (modules + repository) |
+| `MAX_LLM_MODULE_SUMMARIES` | no | `25` | Modules that get an AI summary per full sync, largest and most-imported first |
 
 **How to get real values for each key:**
 

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { logServerError } from "@/lib/safe-error";
 import { requireUser } from "@/lib/auth";
 import { getSlideDeck, deleteSlideDeck, updateSlideDeck } from "@/lib/domain/slides";
 
@@ -30,8 +31,8 @@ export async function PATCH(
     await updateSlideDeck(id, user.orgId, body);
     return NextResponse.json({ success: true });
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : "Failed to update deck";
-    return NextResponse.json({ error: msg }, { status: 500 });
+    logServerError("slides/update", err);
+    return NextResponse.json({ error: "Failed to update deck. Try again." }, { status: 500 });
   }
 }
 
@@ -45,7 +46,7 @@ export async function DELETE(
     await deleteSlideDeck(id, user.orgId);
     return NextResponse.json({ success: true });
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : "Failed to delete deck";
-    return NextResponse.json({ error: msg }, { status: 500 });
+    logServerError("slides/delete", err);
+    return NextResponse.json({ error: "Failed to delete deck. Try again." }, { status: 500 });
   }
 }

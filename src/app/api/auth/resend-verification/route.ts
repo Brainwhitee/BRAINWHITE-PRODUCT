@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getUser } from "@/lib/auth";
 import { db } from "@/lib/db";
+import { isEmailConfigured } from "@/lib/config";
 import { issueEmailVerification } from "@/lib/domain/auth";
+import { EMAIL_NOT_CONFIGURED_MESSAGE } from "@/lib/verification-banner";
 import { clientIpFromRequest } from "@/lib/public-form";
 import { rateLimitDb } from "@/lib/rate-limit";
 
@@ -22,6 +24,9 @@ export async function POST(req: NextRequest) {
   const user = await getUser();
   if (!user) {
     return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
+  }
+  if (!isEmailConfigured()) {
+    return NextResponse.json({ error: EMAIL_NOT_CONFIGURED_MESSAGE }, { status: 503 });
   }
 
   const userLimit = await rateLimitDb(`verify-resend:user:${user.id}`, PER_USER_LIMIT, WINDOW_MS);

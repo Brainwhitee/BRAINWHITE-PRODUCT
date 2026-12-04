@@ -4,6 +4,7 @@ import { getUser } from "@/lib/auth";
 import { callAi, isAiConfigured, type ChatMessage } from "@/lib/ai";
 import { readJson, rejectOversizedBody } from "@/lib/public-form";
 import { rateLimitDb } from "@/lib/rate-limit";
+import { logServerError } from "@/lib/safe-error";
 
 // Mermaid diagram types supported
 const DIAGRAM_TYPES = [
@@ -128,7 +129,7 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({ diagram });
   } catch (err: unknown) {
-    console.error("[diagrams] generation failed:", err instanceof Error ? err.message : "unknown error");
+    logServerError("diagrams", err);
     return NextResponse.json(
       { error: "The diagram could not be generated. Please try again." },
       { status: 502 }
