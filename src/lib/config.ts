@@ -108,6 +108,19 @@ export const isGoogleOAuthConfigured = () =>
 export const isGithubOAuthConfigured = () =>
   Boolean(process.env.GITHUB_CLIENT_ID && process.env.GITHUB_CLIENT_SECRET);
 
+// AI summary budget per full repository sync. MAX_LLM_MODULE_SUMMARIES caps module summaries (largest and most
+// connected modules first); MAX_LLM_SUMMARIES is the hard cap on all summary calls in one sync (modules + repository).
+// Unset = default; a set value that is not a whole number in range throws, so a typo is visible instead of silently ignored.
+function intFromEnv(name: string, fallback: number, max: number): number {
+  const raw = process.env[name]?.trim();
+  if (!raw) return fallback;
+  const parsed = z.coerce.number().int().min(0).max(max).safeParse(raw);
+  if (!parsed.success) throw new Error(`${name} must be a whole number between 0 and ${max}`);
+  return parsed.data;
+}
+export const maxLlmSummaries = () => intFromEnv("MAX_LLM_SUMMARIES", 26, 500);
+export const maxLlmModuleSummaries = () => intFromEnv("MAX_LLM_MODULE_SUMMARIES", 25, 500);
+
 export const CRON_SECRET_MIN_LENGTH = 32;
 // Shared secret for scheduled endpoints (/api/cron/* and /api/jobs/run). Unset or shorter than 32 chars
 // counts as not configured, so those endpoints fail closed.
