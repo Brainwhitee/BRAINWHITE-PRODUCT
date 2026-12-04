@@ -8,8 +8,11 @@ import { can } from "@/lib/rbac";
 import { audit } from "@/lib/audit";
 import { setTaskStatus, processGithubEvent } from "@/lib/domain/github";
 import { createIssueForTask, parseIssueUrl } from "@/lib/domain/issues";
-import { orgRepoOrNull, orgReviewerOrNull } from "@/lib/domain/org-refs";
+import { orgMentorOrNull, orgRepoOrNull, orgReviewerOrNull } from "@/lib/domain/org-refs";
+import { linkPullRequest } from "@/lib/domain/pr-link";
 import { notify } from "@/lib/mailer";
+import { assignTaskToCandidate, type AssignTaskResult } from "@/lib/domain/assign";
+import { Prisma } from "@prisma/client";
 import type { FormState } from "../actions";
 
 const DAY = 86400_000;
@@ -36,7 +39,11 @@ export async function createTask(_: FormState, fd: FormData): Promise<FormState>
 
   let issue: { number: number | null; url: string | null } = { number: null, url: null };
   if (linked) issue = { number: linked.number, url: linked.url };
-  else if (fd.get("createIssue") === "on") issue = await createIssueForTask(me.orgId, repoId, d.title, `${d.description ?? ""}\n\n${acceptance.map((a) => `- [ ] ${a}`).join("\n")}`);
+  else if (fd.get("createIssue") === "on") {
+    const created = await createIssueForTask(me.orgId, repoId, d.title, `${d.description ?? ""}\n\n${acceptance.map((a) => `- [ ] ${a}`).join("\n")}`);
+    if (!created.ok) return { error: created.error };
+    issue = { number: created.number, url: created.url };
+  }
 
   const task = await db.task.create({
     data: {
@@ -54,9 +61,30 @@ export async function createTask(_: FormState, fd: FormData): Promise<FormState>
   revalidatePath("/tasks");
 }
 
+export async function assignTask(_: FormState, fd: FormData): Promise<FormState> {
+  const me = await requirePermission("paths:manage");
+  const p = z.object({ taskId: z.string().min(1).max(64), assignmentId: z.string().min(1).max(64) }).safeParse(Object.fromEntries(fd));
+  if (!p.success) return { error: "Choose a person to assign" };
+  let r: AssignTaskResult;
+  try {
+    r = await assignTaskToCandidate({ orgId: me.orgId, ...p.data });
+  } catch (e) {
+    // Serializable conflict: a concurrent request touched the same rows. Nothing was written.
+    if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2034") return { error: "Another change was saved at the same time. Try again." };
+    throw e;
+  }
+  if (!r.ok) {
+    if (r.error === "ALREADY_ASSIGNED") return { error: "This person already has this task" };
+    return { error: r.error === "TASK_NOT_FOUND" ? "Unknown task" : "Choose an active candidate from your organisation" };
+  }
+  await audit(me.orgId, me.id, "task.assigned", `${p.data.taskId}:${r.userId}`);
+  revalidatePath("/tasks");
+  return { success: true, message: "Task assigned" };
+}
+
 export async function setBlocked(fd: FormData) {
   const me = await requireUser();
-  const ta = await db.taskAssignment.findFirst({ where: { id: String(fd.get("id")), assignment: { userId: me.id } }, include: { assignment: true, task: true } });
+  const ta = await db.taskAssignment.findFirst({ where: { id: String(fd.get("id")), assignment: { userId: me.id, orgId: me.orgId } }, include: { assignment: true, task: true } });
   if (!ta) return;
   if (ta.status === "BLOCKED") {
     await setTaskStatus(ta.id, "IN_PROGRESS", "Unblocked");
@@ -64,9 +92,18 @@ export async function setBlocked(fd: FormData) {
     const reason = String(fd.get("reason") ?? "").slice(0, 500) || "Blocked";
     await db.taskAssignment.update({ where: { id: ta.id }, data: { blockedReason: reason } });
     await setTaskStatus(ta.id, "BLOCKED", reason);
-    if (ta.assignment.mentorId) await notify(ta.assignment.mentorId, "Help requested", `${me.name} is blocked on "${ta.task.title}": ${reason}`);
+    const mentor = await orgMentorOrNull(ta.assignment.orgId, ta.assignment.mentorId);
+    if (mentor) await notify(mentor.id, "Help requested", `${me.name} is blocked on "${ta.task.title}": ${reason}`);
   }
   revalidatePath(`/tasks/${ta.id}`);
+}
+
+export async function linkMyPullRequest(_: FormState, fd: FormData): Promise<FormState> {
+  const me = await requireUser();
+  const r = await linkPullRequest(me, { id: fd.get("id"), url: fd.get("url") });
+  if (!r.ok) return { error: r.error };
+  revalidatePath(`/tasks/${String(fd.get("id"))}`);
+  return { message: `Linked PR #${r.number}.` };
 }
 
 export async function reviewTask(fd: FormData) {
