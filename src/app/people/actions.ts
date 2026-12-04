@@ -6,6 +6,7 @@ import { db } from "@/lib/db";
 import { requirePermission } from "@/lib/auth";
 import { audit } from "@/lib/audit";
 import { generateReport, runJobs } from "@/lib/domain/reports";
+import type { FormState } from "../actions";
 
 export async function generateNow(fd: FormData) {
   const me = await requirePermission("members:view");
@@ -17,10 +18,10 @@ export async function generateNow(fd: FormData) {
   redirect(`/reports/${r.id}`);
 }
 
-export async function addFeedback(fd: FormData) {
+export async function addFeedback(_: FormState, fd: FormData): Promise<FormState> {
   const me = await requirePermission("members:view");
   const a = await db.assignment.findFirst({ where: { id: String(fd.get("assignmentId")), orgId: me.orgId } });
-  if (!a) return;
+  if (!a) return { error: "Assignment not found" };
   const rubric: Record<string, number> = {};
   for (const k of ["communication", "codeQuality", "ownership", "learningSpeed"]) {
     const v = Number(fd.get(k));
@@ -33,6 +34,7 @@ export async function addFeedback(fd: FormData) {
     },
   });
   revalidatePath(`/people/${a.id}`);
+  return { success: true, message: "Feedback saved." };
 }
 
 export async function runJobsNow() {

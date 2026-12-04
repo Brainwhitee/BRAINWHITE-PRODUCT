@@ -18,6 +18,8 @@ import { buildSymbolEdges, withSymbolIds, type FileFacts, type SymbolWithId } fr
 import { heuristicChunk } from "./summarise";
 import { isConfigFile, planSync, type ChangeSet } from "./sync-plan";
 import { fetchWithRetry, rateLimitHint } from "../github-fetch";
+import { githubRepoPath } from "../github-repo";
+import { SYNC_ERROR_TEXT, describeErrorForLog } from "./sync-error";
 
 export type FetchFile = (path: string) => Promise<string | null>;
 const SYMBOL_TYPES = ["CALLS", "REFERENCES", "EXTENDS", "IMPLEMENTS"];
@@ -35,10 +37,12 @@ function defaultFetch(repo: RepoRow, ref: string, token: string | null): FetchFi
       return fs.readFile(abs, "utf8").catch(() => null);
     };
   }
+  const repoPath = githubRepoPath(repo.location);
+  if (!repoPath) throw new Error("GitHub source must look like owner/name");
   const headers: Record<string, string> = { Accept: "application/vnd.github.raw", "User-Agent": "brainwhite" };
   if (token) headers.Authorization = `Bearer ${token}`;
   return async (p) => {
-    const url = `${process.env.GITHUB_API_BASE ?? "https://api.github.com"}/repos/${repo.location}/contents/${p.split("/").map(encodeURIComponent).join("/")}?ref=${encodeURIComponent(ref)}`;
+    const url = `${process.env.GITHUB_API_BASE ?? "https://api.github.com"}/repos/${repoPath}/contents/${p.split("/").map(encodeURIComponent).join("/")}?ref=${encodeURIComponent(ref)}`;
     const r = await fetchWithRetry(url, { headers });
     if (r.status === 404) return null;
     if (!r.ok) throw new Error(rateLimitHint(r) ?? `GitHub fetch failed for ${p} (${r.status})`);
@@ -60,7 +64,7 @@ export async function syncAuto(repoId: string, change: ChangeSet, fetchFile?: Fe
   try {
     return await runIncremental(repo, plan.mode === "noop" ? [] : plan.files, change, plan.reason, fetchFile);
   } catch (e) {
-    console.error(`[sync] ${repo.location}: incremental failed, falling back to full sync:`, e);
+    console.error(`[sync] ${repo.location}: incremental failed, falling back to full sync:`, describeErrorForLog(e));
     return syncRepository(repoId);
   }
 }
@@ -196,7 +200,6 @@ async function runIncremental(repo: RepoRow & { lastSyncedSha: string | null }, 
     const sha = repo.source === "local" ? sha1(allFiles.map((f) => f.path + f.contentHash).sort().join("")) : change.after ?? repo.lastSyncedSha;
     for (const c of changed) {
       const syms = parsed.get(c.path)?.symbols ?? [];
-      const lines = c.content.split("\n");
       const prevChunks = new Map((await db.chunk.findMany({ where: { repoId, filePath: c.path } })).map((k) => [k.id, k]));
       const seen = new Set<string>();
       for (const d of buildChunks(repoId, c.path, c.content, syms)) {
@@ -204,8 +207,7 @@ async function runIncremental(repo: RepoRow & { lastSyncedSha: string | null }, 
         const prev = prevChunks.get(d.id);
         const inside = syms.filter((s) => s.startLine >= d.startLine && s.endLine <= d.endLine);
         const doc = inside.find((s) => s.doc)?.doc ?? "";
-        const codeSnippet = lines.slice(d.startLine - 1, d.endLine).join("\n");
-        const summary = heuristicChunk(c.path, d.title, doc, inside.map((s) => s.kind), d.endLine - d.startLine + 1, c.lang, inside, codeSnippet);
+        const summary = heuristicChunk(c.path, d.title, doc, d.endLine - d.startLine + 1, c.lang, inside);
         const didChange = prev ? prev.contentHash !== d.contentHash : false;
         const base = {
           moduleId: c.row.moduleId!, repoId, title: d.title, filePath: c.path, startLine: d.startLine, endLine: d.endLine,
@@ -227,9 +229,8 @@ async function runIncremental(repo: RepoRow & { lastSyncedSha: string | null }, 
     });
     return run.id;
   } catch (e) {
-    const msg = e instanceof Error ? e.message : String(e);
     await db.repository.update({ where: { id: repoId }, data: { syncStatus: "FAILED" } });
-    await db.syncRun.update({ where: { id: run.id }, data: { status: "FAILED", finishedAt: new Date(), error: msg, progress: "Incremental failed, falling back to a full sync" } });
+    await db.syncRun.update({ where: { id: run.id }, data: { status: "FAILED", finishedAt: new Date(), error: SYNC_ERROR_TEXT.incremental, progress: "Incremental failed, falling back to a full sync" } });
     throw e; // syncAuto catches this and runs the full sync
   }
 }

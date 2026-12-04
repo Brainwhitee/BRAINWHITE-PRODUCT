@@ -11,6 +11,7 @@ import {
   issueEmailVerification,
   verifyEmailWithToken,
   resolveOAuthUser,
+  LOGIN_LOCKOUT_THRESHOLD,
   type SignupInput,
 } from "@/lib/domain/auth";
 
@@ -126,6 +127,52 @@ describe("Auth domain", () => {
         const result = await loginWithPassword(tx, { email, password: "correct123" });
         expect(result.ok).toBe(true);
       });
+    });
+
+    it("lets the correct password in once the lock expires even if the threshold request never set the lock", async () => {
+      await runInTransaction(async (tx: TestTransactionClient) => {
+        const email = `orphan-${Date.now()}@example.com`;
+        const key = `login:${email}`;
+        await signupWithPassword(tx, { orgName: "Orphan Org", name: "Orphan User", email, password: "correct123" });
+        // State left behind when the request holding the last slot failed before locking.
+        await tx.loginAttempt.create({ data: { key, failures: LOGIN_LOCKOUT_THRESHOLD + 1, windowStartedAt: new Date() } });
+
+        const refused = await loginWithPassword(tx, { email, password: "correct123" });
+        expect(refused.ok).toBe(false);
+        if (!refused.ok) expect(refused.error).toContain("Too many failed attempts");
+        const row = await tx.loginAttempt.findUnique({ where: { key } });
+        expect(row?.lockedUntil?.getTime()).toBeGreaterThan(Date.now());
+
+        await tx.loginAttempt.update({ where: { key }, data: { lockedUntil: new Date(Date.now() - 1000) } });
+        const result = await loginWithPassword(tx, { email, password: "correct123" });
+        expect(result.ok).toBe(true);
+        expect(await tx.loginAttempt.findUnique({ where: { key } })).toBeNull();
+      });
+    });
+
+    it("lets at most the threshold of 10 parallel wrong-password logins check the password, then locks", async () => {
+      // Runs on the pooled client (not one transaction) so the requests really race.
+      const email = `burst-${Date.now()}-${Math.floor(Math.random() * 1e6)}@example.com`;
+      const signup = await signupWithPassword(testDb, { orgName: "Burst Org", name: "Burst User", email, password: "correct123" });
+      if (!signup.ok) throw new Error(signup.error);
+      try {
+        const results = await Promise.all(
+          Array.from({ length: 10 }, () => loginWithPassword(testDb, { email, password: "wrong-guess" }))
+        );
+        const errors = results.map((r) => (r.ok ? "ok" : r.error));
+        const guessed = errors.filter((e) => e === "Invalid email or password").length;
+        const refused = errors.filter((e) => e.startsWith("Too many failed attempts")).length;
+        expect(guessed).toBeLessThanOrEqual(LOGIN_LOCKOUT_THRESHOLD);
+        expect(guessed + refused).toBe(10);
+        const row = await testDb.loginAttempt.findUnique({ where: { key: `login:${email}` } });
+        expect(row?.lockedUntil?.getTime()).toBeGreaterThan(Date.now());
+        // the correct password is refused while locked
+        const after = await loginWithPassword(testDb, { email, password: "correct123" });
+        expect(after.ok).toBe(false);
+      } finally {
+        await testDb.loginAttempt.deleteMany({ where: { key: `login:${email}` } });
+        await testDb.organisation.delete({ where: { id: signup.data.orgId } });
+      }
     });
   });
 

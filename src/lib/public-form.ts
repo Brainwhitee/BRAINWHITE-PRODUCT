@@ -21,9 +21,9 @@ export function clientIpFromRequest(req: Request): string {
 export const MAX_BODY_BYTES = 16 * 1024;
 
 // Returns a 413 response when the declared Content-Length exceeds the cap, otherwise null.
-export function rejectOversizedBody(req: Request): NextResponse | null {
+export function rejectOversizedBody(req: Request, maxBytes: number = MAX_BODY_BYTES): NextResponse | null {
   const declared = Number(req.headers.get("content-length") ?? "0");
-  if (Number.isFinite(declared) && declared <= MAX_BODY_BYTES) return null;
+  if (Number.isFinite(declared) && declared <= maxBytes) return null;
   return NextResponse.json({ error: "Request is too large." }, { status: 413 });
 }
 
@@ -42,10 +42,70 @@ export async function enforceIpRateLimit(
   );
 }
 
-export async function readJson(req: Request): Promise<unknown | undefined> {
-  try {
-    return await req.json();
-  } catch {
-    return undefined;
+export type JsonBodyResult =
+  | { ok: true; data: unknown }
+  | { ok: false; status: 400 | 413; error: string };
+
+const invalidJson = (): JsonBodyResult => ({
+  ok: false,
+  status: 400,
+  error: "Invalid JSON body.",
+});
+
+const oversizedJson = (): JsonBodyResult => ({
+  ok: false,
+  status: 413,
+  error: "Request is too large.",
+});
+
+// Reads at most maxBytes from the actual stream, so chunked requests without a
+// Content-Length header are capped too. Never buffers an unbounded body.
+export async function readJsonBody(
+  req: Request,
+  maxBytes: number = MAX_BODY_BYTES
+): Promise<JsonBodyResult> {
+  const declaredHeader = req.headers.get("content-length");
+  if (declaredHeader !== null) {
+    const declared = Number(declaredHeader);
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      if (req.body) await req.body.cancel().catch(() => undefined);
+      return oversizedJson();
+    }
   }
+  if (!req.body) return invalidJson();
+
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => undefined);
+        return oversizedJson();
+      }
+      chunks.push(value);
+    }
+  } catch {
+    return invalidJson();
+  }
+
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  try {
+    return { ok: true, data: JSON.parse(new TextDecoder().decode(bytes)) as unknown };
+  } catch {
+    return invalidJson();
+  }
+}
+
+export async function readJson(req: Request): Promise<unknown | undefined> {
+  const result = await readJsonBody(req);
+  return result.ok ? result.data : undefined;
 }
