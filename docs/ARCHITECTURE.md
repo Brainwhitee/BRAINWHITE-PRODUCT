@@ -15,7 +15,7 @@
 - **Cryptography helper:** `src/lib/crypto.ts` (`encrypt`, `decrypt`, `sha256`, `newToken`)
 - **Email delivery helper:** `src/lib/mailer.ts` (`sendEmail` via Resend / DB logging fallback, `notify`)
 - **Audit logging:** `src/lib/audit.ts` (`audit(orgId, userId, action, targetId)`)
-- **Storage helper:** `src/lib/storage.ts` (`saveFile`, `readFile`)
+- **Storage helper:** `src/lib/storage.ts` (`saveFile`, `openFile` (stream), `deleteFile`; driver `local` in dev, private Vercel Blob in production, picked by `storageConfig()` in `src/lib/config.ts`)
 - **Validation schemas:** Zod schemas defined inline at server action boundaries (e.g. `signupSchema` in `src/app/actions.ts`, `pathSchema` in `src/app/paths/actions.ts`)
 - **Error handling pattern:** Return user-safe `{ error: string }` objects from server actions; never swallow exceptions or throw unhandled 500s.
 - **Test setup:** `scripts/smoke.ts` (end-to-end smoke verification) & Vitest (`npm test`)
