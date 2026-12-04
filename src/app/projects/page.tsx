@@ -23,7 +23,7 @@ const INSTALL_ERRORS: Record<string, string> = {
   invalid_install_state: "The GitHub connection request expired or did not start from this session. Start it again from this page.",
   missing_installation_id: "GitHub did not return a valid installation. Start the connection again.",
   installation_not_authorized: "That GitHub installation could not be verified for your account, or it is already connected to another organization.",
-  app_installation_unverifiable: "GitHub App verification is not configured on this server.",
+  app_installation_unverifiable: "GitHub App verification is not configured on this server, or the app cannot read organization membership. Ask your administrator to check the GitHub App settings.",
   app_installation_failed: "The GitHub connection failed. Try again.",
 };
 

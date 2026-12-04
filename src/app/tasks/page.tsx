@@ -4,6 +4,7 @@ import { db } from "@/lib/db";
 import { can } from "@/lib/rbac";
 import { Shell } from "@/components/Shell";
 import { ActionForm, inputCls } from "@/components/ActionForm";
+import { isOrgGithubConnected } from "@/lib/domain/github-connected";
 import { createTask } from "./actions";
 import { CheckSquare, Plus, GitPullRequest, Calendar, Clock, GitBranch } from "lucide-react";
 
@@ -106,6 +107,7 @@ export default async function Tasks({ searchParams }: { searchParams: Promise<{ 
     db.user.findMany({ where: { orgId: me.orgId } }),
   ]);
   const people = new Map(usersList.map((u) => [u.id, u.name]));
+  const githubConnected = await isOrgGithubConnected(me.orgId);
 
   return (
     <Shell user={me}>
@@ -124,7 +126,7 @@ export default async function Tasks({ searchParams }: { searchParams: Promise<{ 
             <Plus className="size-4 text-slate-700" />
             <h2 className="font-bold text-slate-900 text-sm">Create New Task</h2>
           </div>
-          <ActionForm action={createTask} submit="Create Task" className="grid gap-3 md:grid-cols-2">
+          <ActionForm action={createTask} submit="Create Task" keepValuesOnError className="grid gap-3 md:grid-cols-2">
             <input name="title" placeholder="Task title (e.g. Implement Webhook Deduplication)" className={inputCls} required />
             <select name="pathId" className={inputCls} defaultValue={sp.path ?? ""}>
               <option value="">No path (assign manually)</option>
@@ -191,8 +193,12 @@ export default async function Tasks({ searchParams }: { searchParams: Promise<{ 
               className={inputCls + " md:col-span-2"}
             />
             <label className="text-xs font-semibold text-slate-700 flex items-center gap-2 md:col-span-2">
-              <input type="checkbox" name="createIssue" defaultChecked className="rounded border-slate-300" />
-              <span>Automatically synchronize and generate GitHub issue for assigned candidate</span>
+              <input type="checkbox" name="createIssue" defaultChecked={githubConnected} disabled={!githubConnected} className="rounded border-slate-300" />
+              <span>
+                {githubConnected
+                  ? "Create a GitHub issue for this task"
+                  : "GitHub is not connected, so no issue can be created. Connect GitHub in Settings, or link an existing issue URL above."}
+              </span>
             </label>
           </ActionForm>
         </section>
@@ -208,7 +214,7 @@ export default async function Tasks({ searchParams }: { searchParams: Promise<{ 
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div className="flex items-center gap-2.5">
                 <span className="font-bold text-slate-900 text-sm">{t.title}</span>
-                {t.issueNumber && (
+                {t.issueNumber && t.issueUrl && (
                   <span className="text-[11px] font-mono font-semibold text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded">
                     #{t.issueNumber}
                   </span>

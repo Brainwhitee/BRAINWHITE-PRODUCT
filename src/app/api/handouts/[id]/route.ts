@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getUser } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { readFile } from "@/lib/storage";
+import { handoutResponseHeaders } from "@/lib/file-types";
 
 // Private files: only members of the owning org can fetch. Candidates must have the path assigned.
 export async function GET(_: Request, { params }: { params: Promise<{ id: string }> }) {
@@ -17,11 +18,6 @@ export async function GET(_: Request, { params }: { params: Promise<{ id: string
     if (h.itemId) await db.progressEvent.create({ data: { assignmentId: a.id, userId: me.id, itemId: h.itemId, type: `HANDOUT:${h.id}` } });
   }
   const bytes = await readFile(h.storageKey);
-  return new NextResponse(new Uint8Array(bytes), {
-    headers: {
-      "Content-Type": h.mime,
-      "Content-Disposition": `inline; filename="${encodeURIComponent(h.filename)}"`,
-      "X-Content-Type-Options": "nosniff",
-    },
-  });
+  // headers come from the server-side type table, not the stored h.mime (older rows hold client-declared types)
+  return new NextResponse(new Uint8Array(bytes), { headers: handoutResponseHeaders(h.filename) });
 }

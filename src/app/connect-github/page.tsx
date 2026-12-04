@@ -1,5 +1,7 @@
 import { redirect } from "next/navigation";
+import Link from "next/link";
 import { requireUser } from "@/lib/auth";
+import { isGithubOAuthConfigured } from "@/lib/config";
 import { CheckCircle2, ShieldAlert } from "lucide-react";
 import { ExperienceFooter } from "@/components/experience/footer";
 
@@ -15,7 +17,7 @@ const errorMessages: Record<string, string> = {
   github_state_invalid: "Your browser dropped the security cookie during the redirect. Please try again.",
   github_token_failed: "GitHub authorization failed. Please try again.",
   unauthorized: "Your session was interrupted during the redirect. Please sign in and try again.",
-  github_not_configured: "GitHub sign-in is not configured on this environment. Ask your administrator to set it up.",
+  github_not_configured: "GitHub sign-in is not configured on this environment.",
   github_no_email: "GitHub did not return a verified email address.",
   github_no_account: "No account matches this GitHub identity.",
   github_identity_taken: "That GitHub account is already connected to another user.",
@@ -30,7 +32,7 @@ export default async function ConnectGithub({
   const me = await requireUser();
   if (me.githubUserId && !me.githubUserId.startsWith("manual:")) redirect("/learn");
   const { error } = await searchParams;
-  const oauth = Boolean(process.env.GITHUB_CLIENT_ID);
+  const oauth = isGithubOAuthConfigured();
   const friendlyError = error ? (errorMessages[error] ?? "Connection attempt failed. Please try again.") : null;
 
   return (
@@ -74,9 +76,19 @@ export default async function ConnectGithub({
               </p>
             </div>
           ) : (
-            <p className="text-sm text-neutral-600 text-center font-sans">
-              GitHub sign-in is not configured on this environment. Ask your administrator to set it up.
-            </p>
+            <div className="space-y-3 text-center font-sans">
+              <p className="text-sm text-neutral-900 font-semibold">GitHub is not configured</p>
+              <p className="text-sm text-neutral-600">
+                Your administrator has not set up GitHub sign-in yet, so your pull requests cannot be tracked. You can
+                still read lessons and use the code map.
+              </p>
+              <Link
+                href="/learn"
+                className="inline-block w-full py-3 px-4 rounded-xl bg-neutral-950 hover:bg-neutral-800 text-white text-xs font-bold uppercase tracking-wider transition-all"
+              >
+                Continue to learning
+              </Link>
+            </div>
           )}
           {/* Privacy Checklist */}
           <div className="pt-4 border-t border-neutral-100 space-y-2 text-xs text-neutral-600 font-sans">
