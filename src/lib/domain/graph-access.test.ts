@@ -1,10 +1,11 @@
+import { randomUUID } from "node:crypto";
 import { describe, it, expect } from "vitest";
 import { runInTransaction, type TestTransactionClient } from "tests/setup";
 import { graphAccess } from "@/lib/domain/graph-access";
 
 async function seed(tx: TestTransactionClient, tag: string) {
-  const org = await tx.organisation.create({ data: { name: `Org ${tag}`, slug: `ga-${tag}-${Date.now()}` } });
-  const mk = (role: string) => tx.user.create({ data: { orgId: org.id, name: role, email: `${tag}-${role}-${Date.now()}@example.com`, role } });
+  const org = await tx.organisation.create({ data: { name: `Org ${tag}`, slug: `ga-${tag}-${randomUUID()}` } });
+  const mk = (role: string) => tx.user.create({ data: { orgId: org.id, name: role, email: `${tag}-${role}-${randomUUID()}@example.com`, role } });
   const [manager, candidate, idle] = [await mk("MANAGER"), await mk("CANDIDATE"), await mk("CANDIDATE")];
   const project = await tx.project.create({ data: { orgId: org.id, name: "P" } });
   const repo = await tx.repository.create({ data: { orgId: org.id, projectId: project.id, name: "r", source: "local", location: "x" } });
