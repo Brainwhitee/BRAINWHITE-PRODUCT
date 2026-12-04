@@ -22,6 +22,7 @@ const errorMessages: Record<string, string> = {
   github_no_account: "No account matches this GitHub identity.",
   github_identity_taken: "That GitHub account is already connected to another user.",
   github_already_connected: "Your account is already connected to a different GitHub account.",
+  github_rate_limited: "Too many connection attempts. Please wait a few minutes and try again.",
 };
 
 export default async function ConnectGithub({

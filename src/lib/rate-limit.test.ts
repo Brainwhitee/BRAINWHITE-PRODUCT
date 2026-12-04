@@ -1,4 +1,4 @@
-import { afterEach, describe, it, expect } from "vitest";
+import { describe, it, expect, afterEach } from "vitest";
 import { runInTransaction, testDb, type TestTransactionClient } from "tests/setup";
 import {
   rateLimit,
@@ -71,7 +71,6 @@ describe("Rate limiting", () => {
     });
   });
 });
-
 // Concurrency cases run on the shared client, not inside one transaction: a single
 // interactive transaction serializes its queries and would hide the race.
 describe("Rate limiting under concurrency (real Postgres)", () => {
@@ -117,5 +116,43 @@ describe("Rate limiting under concurrency (real Postgres)", () => {
     expect(more.every((l) => l !== null)).toBe(true);
     const after = await testDb.loginAttempt.findUniqueOrThrow({ where: { key: k } });
     expect(after.failures).toBe(20);
+  });
+
+  it("stays below the threshold when parallel failures are fewer than it", async () => {
+    const k = key("below");
+    const locks = await Promise.all(
+      Array.from({ length: 4 }, () => recordLoginFailure(testDb, k, 5, 60 * 1000))
+    );
+    expect(locks.every((l) => l === null)).toBe(true);
+    expect(await isLockedOut(testDb, k)).toBeNull();
+  });
+
+  it("resets the window once it has elapsed, also under concurrency", async () => {
+    const k = key("window");
+    for (let i = 0; i < 4; i++) await rateLimit(testDb, k, 3, 60 * 1000);
+    expect((await rateLimit(testDb, k, 3, 60 * 1000)).ok).toBe(false);
+
+    // Move the window start into the past instead of sleeping.
+    await testDb.loginAttempt.update({
+      where: { key: k },
+      data: { windowStartedAt: new Date(Date.now() - 61 * 1000) },
+    });
+    const results = await Promise.all(
+      Array.from({ length: 10 }, () => rateLimit(testDb, k, 3, 60 * 1000))
+    );
+    expect(results.filter((r) => r.ok)).toHaveLength(3);
+    const row = await testDb.loginAttempt.findUniqueOrThrow({ where: { key: k } });
+    expect(row.failures).toBe(10);
+    expect(Math.abs(row.windowStartedAt.getTime() - Date.now())).toBeLessThan(10 * 1000);
+  });
+
+  it("stores timestamps in UTC so lock expiry matches the JS clock", async () => {
+    const k = key("utc");
+    const before = Date.now();
+    const lockedUntil = await recordLoginFailure(testDb, k, 1, 60 * 1000);
+    const row = await testDb.loginAttempt.findUniqueOrThrow({ where: { key: k } });
+    expect(lockedUntil).not.toBeNull();
+    expect(Math.abs(row.lockedUntil!.getTime() - lockedUntil!.getTime())).toBeLessThan(5);
+    expect(Math.abs(row.windowStartedAt.getTime() - before)).toBeLessThan(5 * 1000);
   });
 });
