@@ -35,6 +35,9 @@ export function ShellClient({
   const navItems: NavItemConfig[] = staff
     ? [
         { label: "Dashboard", href: "/dashboard", iconName: "LayoutDashboard" },
+        ...(can(user.role, "members:view")
+          ? [{ label: "Inbox", href: "/inbox", iconName: "Inbox" as const }]
+          : []),
         ...(can(user.role, "paths:manage") || can(user.role, "members:view")
           ? [{ label: "Learning Paths", href: "/paths", iconName: "GraduationCap" as const }]
           : []),
@@ -54,6 +57,7 @@ export function ShellClient({
         { label: "Slide Decks", href: "/slides", iconName: "Presentation" },
       ]
     : [
+        { label: "Next Step", href: "/learn/next", iconName: "Home" },
         { label: "My Learning", href: "/learn", iconName: "BookOpen" },
         { label: "Code Map", href: "/learn/map", iconName: "Network" },
         { label: "My Tasks", href: "/tasks", iconName: "CheckSquare" },
