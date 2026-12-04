@@ -1,9 +1,10 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { MERMAID_CONFIG, type MermaidConfig } from "./mermaid-config";
 
 interface MermaidApi {
-  initialize: (config: { startOnLoad: boolean; theme: string; securityLevel: string }) => void;
+  initialize: (config: MermaidConfig) => void;
   render: (id: string, code: string) => Promise<{ svg: string }>;
 }
 
@@ -40,11 +41,7 @@ export default function MermaidDiagram({ code }: MermaidDiagramProps) {
         if (!isMounted || !ref.current) return;
 
         const id = `mermaid_${Math.random().toString(36).slice(2, 9)}`;
-        mermaidWindow.mermaid?.initialize({
-          startOnLoad: false,
-          theme: "dark",
-          securityLevel: "loose",
-        });
+        mermaidWindow.mermaid?.initialize(MERMAID_CONFIG);
 
         const mermaidApi = mermaidWindow.mermaid;
         if (!mermaidApi) throw new Error("Mermaid failed to initialise");

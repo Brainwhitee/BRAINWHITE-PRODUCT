@@ -2,13 +2,13 @@
 import { STALE_SYNC_MS } from "./lib/analyser/constants";
 import { encryptionKey } from "./lib/config";
 
-// In-process scheduler (PLT-08 MVP). Runs deadline checks and report generation every 15 minutes.
-// Replace with a real queue (BullMQ/Temporal) when you need multiple instances.
+// Dev convenience only: in production the scheduled jobs run from /api/cron/tick (vercel.json cron), because
+// serverless instances do not keep timers alive. Replace with a real queue when you need heavier jobs.
 export async function registerNode() {
   // Fail fast: in production a missing or malformed ENCRYPTION_KEY aborts startup.
   encryptionKey();
   await recoverStaleSyncs();
-  if (process.env.DISABLE_SCHEDULER === "true") return;
+  if (process.env.NODE_ENV === "production" || process.env.DISABLE_SCHEDULER === "true") return;
   const g = globalThis as unknown as { __brainwhiteTimer?: NodeJS.Timeout };
   if (g.__brainwhiteTimer) return;
   g.__brainwhiteTimer = setInterval(async () => {

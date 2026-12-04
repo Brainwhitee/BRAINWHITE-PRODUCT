@@ -12,6 +12,8 @@ const ERROR_MESSAGES: Record<string, string> = {
   github_no_email: "Your GitHub account did not share a verified email. Add one at github.com/settings/emails, then retry.",
   github_email_unverified: "GitHub has not verified an email address for your account. Verify one at github.com/settings/emails, then retry.",
   github_no_account: "No Brainwhite account uses this GitHub profile. Create an account first.",
+  github_rate_limited: "Too many sign-in attempts. Please wait a few minutes and try again.",
+  google_rate_limited: "Too many sign-in attempts. Please wait a few minutes and try again.",
   signup_org_name_taken: "That organisation name is taken. Please choose another.",
   github_account_not_found: "No account linked to this GitHub profile. Sign up instead.",
   reset_token_invalid: "This reset link is invalid or expired. Request a new one.",
