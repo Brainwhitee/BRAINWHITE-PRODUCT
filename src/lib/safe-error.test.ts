@@ -94,9 +94,13 @@ describe("API routes return generic messages on unexpected errors", () => {
   });
 
 
-  it("diagrams (authenticated)", async () => {
+  it("diagrams: malformed JSON is an expected validation failure", async () => {
     await loggedInUser();
-    await expectGeneric(await diagrams(malformed("/api/diagrams")), "Failed to generate diagram. Try again.");
+    const res = await diagrams(malformed("/api/diagrams"));
+    expect(res.status).toBe(400);
+    const body = (await res.json()) as { error: string };
+    expect(body.error).toBe("Describe the diagram in 1 to 2000 characters and choose a supported type.");
+    expect(body.error).not.toMatch(SECRET_MARKERS);
   });
 
   it("still returns the validation message for expected failures", async () => {
