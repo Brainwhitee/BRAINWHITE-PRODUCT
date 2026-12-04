@@ -1,11 +1,11 @@
 import { redirect } from "next/navigation";
-import { requireUser } from "@/lib/auth";
+import { requirePermission } from "@/lib/auth";
 import { getSlideDecks } from "@/lib/domain/slides";
 import Link from "next/link";
 import { Plus, Presentation, ArrowRight, Layers } from "lucide-react";
 
 export default async function SlidesPage() {
-  const user = await requireUser();
+  const user = await requirePermission("codebase:view");
   const decks = await getSlideDecks(user.orgId);
 
   return (

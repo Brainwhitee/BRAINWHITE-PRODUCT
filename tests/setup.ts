@@ -18,6 +18,33 @@ if (!isLocalHost && process.env.CI !== "true" && process.env.ALLOW_REMOTE_TEST_D
 }
 process.env.DATABASE_URL = testDbUrl;
 
+// Prisma loads .env into process.env, so a developer's real keys would otherwise reach tests and
+// let them send real email or call paid AI / GitHub APIs. Blank them (empty, not deleted, so a later
+// dotenv load cannot refill them). Tests that need a value set their own fake one.
+const THIRD_PARTY_SECRETS = [
+  "RESEND_API_KEY",
+  "NVIDIA_API_KEY",
+  "NV_API_KEY",
+  "GEMINI_API_KEY",
+  "GROQ_API_KEY",
+  "GROK_API_KEY",
+  "XAI_API_KEY",
+  "ANTHROPIC_API_KEY",
+  "GITHUB_TOKEN",
+  "GITHUB_CLIENT_ID",
+  "GITHUB_CLIENT_SECRET",
+  "GITHUB_WEBHOOK_SECRET",
+  "GITHUB_APP_ID",
+  "GITHUB_APP_PRIVATE_KEY",
+  "GITHUB_APP_CLIENT_ID",
+  "GITHUB_APP_CLIENT_SECRET",
+  "GITHUB_APP_SLUG",
+  "GOOGLE_CLIENT_ID",
+  "GOOGLE_CLIENT_SECRET",
+  "SUPABASE_SERVICE_ROLE_KEY",
+];
+for (const name of THIRD_PARTY_SECRETS) process.env[name] = "";
+
 export const testDb = new PrismaClient({ datasources: { db: { url: testDbUrl } } });
 
 // Type for transaction client (what $transaction callback receives)

@@ -40,6 +40,7 @@ vi.mock("resend", () => ({
 
 import { acceptInvite, inviteMember, regenerateInviteLink, verifyEmailAction } from "./actions";
 import { assignPath } from "./paths/actions";
+import { candidateLandingPath } from "@/lib/domain/github-gate";
 
 const run = Math.random().toString(36).slice(2, 10);
 const orgIds: string[] = [];
@@ -193,7 +194,7 @@ describe("invite acceptance only verifies email when the link was delivered by e
       const { email, inv } = await assign("ok");
       expect(inv.deliveredByEmail).toBe(true);
       const { err, user } = await accept(emailedInviteToken(email), email);
-      expect((err as Error).message).toBe("REDIRECT:/connect-github");
+      expect((err as Error).message).toBe(`REDIRECT:${candidateLandingPath()}`);
       expect(user?.emailVerifiedAt).toBeInstanceOf(Date);
     });
 

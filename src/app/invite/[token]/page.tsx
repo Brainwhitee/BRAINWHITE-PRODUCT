@@ -1,7 +1,8 @@
 import { db } from "@/lib/db";
 import { sha256 } from "@/lib/crypto";
 import { acceptInvite } from "../../actions";
-import { ActionForm, inputCls } from "@/components/ActionForm";
+import { ActionForm } from "@/components/ActionForm";
+import { inputCls } from "@/components/form-styles";
 
 export default async function InvitePage({ params }: { params: Promise<{ token: string }> }) {
   const { token } = await params;
