@@ -36,6 +36,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
+  vi.unstubAllEnvs();
   await testDb.loginAttempt.deleteMany({ where: { key: { in: limitKeys.splice(0) } } });
   if (createdOrgs.length) await testDb.organisation.deleteMany({ where: { id: { in: createdOrgs.splice(0) } } });
 });
@@ -45,11 +46,11 @@ describe("POST /api/auth/resend-verification", () => {
     expect((await call()).status).toBe(401);
   });
 
-  it("counts the request per user and per IP, and reports a generic message when email is not configured", async () => {
+  it("counts the request per user and per IP, and reports the not-configured state", async () => {
     const user = await login();
     const res = await call();
-    expect(res.status).toBe(400);
-    expect(JSON.stringify(await res.json())).not.toMatch(/resend/i);
+    expect(res.status).toBe(503);
+    expect(await res.json()).toEqual({ error: "Email is not configured for this workspace. Ask your administrator." });
     const userRow = await testDb.loginAttempt.findUnique({ where: { key: `verify-resend:user:${user.id}` } });
     const ipRow = await testDb.loginAttempt.findUnique({ where: { key: `verify-resend:ip:${ip}` } });
     expect(userRow?.failures).toBe(1);
@@ -57,6 +58,7 @@ describe("POST /api/auth/resend-verification", () => {
   });
 
   it("returns 429 once the per-user budget is used", async () => {
+    vi.stubEnv("RESEND_API_KEY", "test_fake_key");
     const user = await login();
     await testDb.loginAttempt.create({ data: { key: `verify-resend:user:${user.id}`, failures: 3, windowStartedAt: new Date() } });
     const res = await call();

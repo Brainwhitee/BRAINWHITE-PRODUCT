@@ -25,12 +25,13 @@ export async function POST(req: NextRequest) {
   if (!user) {
     return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
   }
-  if (!isEmailConfigured()) {
-    return NextResponse.json({ error: EMAIL_NOT_CONFIGURED_MESSAGE }, { status: 503 });
-  }
 
   const userLimit = await rateLimitDb(`verify-resend:user:${user.id}`, PER_USER_LIMIT, WINDOW_MS);
   if (!userLimit.ok) return tooMany(userLimit.retryAfterSeconds);
+
+  if (!isEmailConfigured()) {
+    return NextResponse.json({ error: EMAIL_NOT_CONFIGURED_MESSAGE }, { status: 503 });
+  }
 
   const sent = await issueEmailVerification(db, user.id);
   if (!sent) {
