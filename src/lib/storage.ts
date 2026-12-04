@@ -7,7 +7,6 @@ import { randomUUID } from "crypto";
 const ROOT = path.join(/*turbopackIgnore: true*/ process.cwd(), "storage");
 
 export const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
-export const ALLOWED_EXT = new Set(["pdf", "docx", "pptx", "png", "jpg", "jpeg", "txt", "md"]);
 
 export async function saveFile(orgId: string, bytes: Buffer): Promise<string> {
   const key = `${orgId}/${randomUUID()}`;
@@ -18,6 +17,7 @@ export async function saveFile(orgId: string, bytes: Buffer): Promise<string> {
 
 export async function readFile(key: string): Promise<Buffer> {
   const full = path.resolve(ROOT, key);
-  if (!full.startsWith(ROOT)) throw new Error("bad key");
+  // ROOT + separator: a bare prefix check would accept sibling dirs such as "storage-evil"
+  if (!full.startsWith(ROOT + path.sep)) throw new Error("bad key");
   return fs.readFile(full);
 }

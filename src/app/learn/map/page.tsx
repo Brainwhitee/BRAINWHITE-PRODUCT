@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { requireUser } from "@/lib/auth";
+import { mustLinkGithubFirst } from "@/lib/domain/github-gate";
 import { db } from "@/lib/db";
 import { reposForAssignment } from "@/lib/graph-map";
 import { Shell } from "@/components/Shell";
@@ -9,7 +10,7 @@ import { TreeMap } from "@/components/TreeMap";
 // The candidate's own view of the codebase: the same node map managers use, with their learning path numbered on it.
 export default async function LearnMap({ searchParams }: { searchParams: Promise<{ a?: string; r?: string }> }) {
   const me = await requireUser();
-  if (me.role === "CANDIDATE" && !me.githubUserId) redirect("/connect-github");
+  if (mustLinkGithubFirst(me)) redirect("/connect-github");
   const sp = await searchParams;
 
   const assignments = await db.assignment.findMany({ where: { userId: me.id, orgId: me.orgId }, include: { path: true }, orderBy: { startDate: "desc" } });
