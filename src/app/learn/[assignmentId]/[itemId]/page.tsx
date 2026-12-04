@@ -70,13 +70,13 @@ export default async function WorkspacePage({ params }: { params: Promise<{ assi
 
   return (
     <Shell user={me} wide>
-      <div className="mb-2 flex items-center justify-between text-sm">
-        <div className="text-slate-600">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-sm">
+        <div className="min-w-0 break-words text-slate-600">
           <Link className="underline" href={`/learn/${a.id}`}>{a.path.title}</Link> › {item.section} › <b>{item.title}</b>
           {chunk && <span className="ml-2 text-xs text-slate-500">~{chunk.estMinutes} min</span>}
-          {preview && <span className="ml-2 rounded bg-amber-100 px-1.5 text-xs text-amber-800">preview (no progress recorded)</span>}
+          {preview && <span className="ml-2 text-xs text-slate-500">Preview, no progress recorded</span>}
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           {prev && <Link className="underline" href={`/learn/${a.id}/${prev.id}`}>← Prev</Link>}
           {next && <Link className="underline" href={`/learn/${a.id}/${next.id}`}>Next →</Link>}
           {!preview && (
