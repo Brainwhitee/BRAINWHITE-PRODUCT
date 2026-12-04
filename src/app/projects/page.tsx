@@ -66,7 +66,7 @@ export default async function Projects({ searchParams }: ProjectsProps) {
         <div>
           <h1 className="text-xl font-bold text-slate-950 tracking-tight">Codebase & Repositories</h1>
           <p className="text-xs text-slate-500 mt-0.5">
-            Connected repositories, automated AST architecture graphs, and modular learning chunks.
+            Connect a repository and Brainwhite builds a code index and learning sections from it.
           </p>
         </div>
       </div>
@@ -104,7 +104,7 @@ export default async function Projects({ searchParams }: ProjectsProps) {
                 <h2 className="font-bold text-slate-950 text-sm">GitHub Organization Integration</h2>
               </div>
               <p className="text-xs text-slate-500 mt-1">
-                Authenticate repository tarball downloads, AST architecture graph extraction, and candidate PR scoring.
+                Lets Brainwhite read your repositories to build the code index and follow learner pull requests.
               </p>
             </div>
 
@@ -146,7 +146,7 @@ export default async function Projects({ searchParams }: ProjectsProps) {
               <div>
                 <p className="text-xs font-bold text-slate-900">
                   {org.githubInstallationId
-                    ? `Connected: ${org.githubOrgName || "Installed Organization"} (Installation #${org.githubInstallationId})`
+                    ? `GitHub connected: ${org.githubOrgName || "your organization"}`
                     : "No GitHub App Installed"}
                 </p>
                 <p className="text-[11px] text-slate-500">
@@ -256,7 +256,7 @@ export default async function Projects({ searchParams }: ProjectsProps) {
           <FolderGit2 className="mx-auto size-10 text-slate-400 mb-3" />
           <h3 className="font-semibold text-slate-900 text-base">No Repositories Connected</h3>
           <p className="text-xs text-slate-500 max-w-md mx-auto mt-1">
-            Connect your primary GitHub repository above to automatically map dependencies and generate onboarding chunks.
+            Connect your primary GitHub repository above to automatically map dependencies and generate learning sections.
           </p>
         </div>
       )}
