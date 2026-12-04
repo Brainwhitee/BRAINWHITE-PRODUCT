@@ -6,6 +6,8 @@ import { Shell } from "@/components/Shell";
 import { ActionForm } from "@/components/ActionForm";
 import { inputCls } from "@/components/form-styles";
 import { ConfirmSubmitButton } from "@/components/ConfirmSubmitButton";
+import { RepoPicker } from "@/components/RepoPicker";
+import { listInstallationReposCached } from "@/lib/domain/github-repos";
 import { addRepository, disconnectGithubApp, saveCustomGithubPat } from "../actions";
 import {
   FolderGit2,
@@ -23,7 +25,7 @@ const INSTALL_ERRORS: Record<string, string> = {
   invalid_install_state: "The GitHub connection request expired or did not start from this session. Start it again from this page.",
   missing_installation_id: "GitHub did not return a valid installation. Start the connection again.",
   installation_not_authorized: "That GitHub installation could not be verified for your account, or it is already connected to another organization.",
-  app_installation_unverifiable: "GitHub App verification is not configured on this server.",
+  app_installation_unverifiable: "GitHub App verification is not configured on this server, or the app cannot read organization membership. Ask your administrator to check the GitHub App settings.",
   app_installation_failed: "The GitHub connection failed. Try again.",
 };
 
@@ -55,6 +57,9 @@ export default async function Projects({ searchParams }: ProjectsProps) {
   const local = process.env.ALLOW_LOCAL_REPOS === "true";
   const canManage = can(me.role, "codebase:manage");
   const installUrl = "/api/github/app/install";
+  const installationId = org.githubInstallationId;
+  const installationSettingsUrl = installationId ? `https://github.com/settings/installations/${installationId}` : null;
+  const installationRepos = canManage && installationId ? await listInstallationReposCached(installationId) : null;
 
   return (
     <Shell user={me}>
@@ -188,28 +193,63 @@ export default async function Projects({ searchParams }: ProjectsProps) {
             <Plus className="size-4 text-slate-700" />
             <h2 className="font-bold text-slate-900 text-sm">Connect New Repository</h2>
           </div>
-          <p className="mb-3 text-xs text-slate-500">
-            Enter the public or organization GitHub repo (<code>owner/name</code>) or connect a local directory in development mode.
-          </p>
-          <ActionForm action={addRepository} submit="Connect & Sync" className="flex flex-wrap items-start gap-2.5">
-            <input
-              name="projectName"
-              placeholder="Project name (e.g. Core Platform)"
-              className={inputCls + " !w-56"}
-              required
-            />
-            <select name="source" className={inputCls + " !w-36"} defaultValue="github">
-              <option value="github">GitHub</option>
-              {local && <option value="local">Local folder</option>}
-            </select>
-            <input
-              name="location"
-              placeholder="owner/name (e.g. facebook/react)"
-              className={inputCls + " !w-64"}
-              required
-            />
-            <input name="branch" placeholder="main" className={inputCls + " !w-24"} />
-          </ActionForm>
+          {installationRepos && installationSettingsUrl ? (
+            !installationRepos.ok ? (
+              <p role="alert" className="text-xs text-slate-950">
+                {installationRepos.reason === "not_configured"
+                  ? "GitHub App access is not configured on this server, so your repositories cannot be listed."
+                  : "Could not load your GitHub repositories. Refresh the page to try again."}
+              </p>
+            ) : installationRepos.repos.length === 0 ? (
+              <p className="text-xs text-slate-500">
+                The GitHub App cannot see any repositories yet.{" "}
+                <a href={installationSettingsUrl} target="_blank" rel="noopener noreferrer" className="font-semibold text-slate-900 underline underline-offset-2">
+                  Choose repositories in GitHub
+                </a>
+                , then refresh this page.
+              </p>
+            ) : (
+              <>
+                <p className="mb-3 text-xs text-slate-500">
+                  Pick a repository the GitHub App can access.
+                  {installationRepos.truncated && ` Showing the first ${installationRepos.repos.length}.`}{" "}
+                  Missing one?{" "}
+                  <a href={installationSettingsUrl} target="_blank" rel="noopener noreferrer" className="font-semibold text-slate-900 underline underline-offset-2">
+                    Update access in GitHub
+                  </a>
+                  .
+                </p>
+                <ActionForm action={addRepository} submit="Connect & Sync">
+                  <RepoPicker repos={installationRepos.repos} />
+                </ActionForm>
+              </>
+            )
+          ) : (
+            <>
+              <p className="mb-3 text-xs text-slate-500">
+                Enter the public or organization GitHub repo (<code>owner/name</code>) or connect a local directory in development mode.
+              </p>
+              <ActionForm action={addRepository} submit="Connect & Sync" className="flex flex-wrap items-start gap-2.5">
+                <input
+                  name="projectName"
+                  placeholder="Project name (e.g. Core Platform)"
+                  className={inputCls + " !w-56"}
+                  required
+                />
+                <select name="source" className={inputCls + " !w-36"} defaultValue="github">
+                  <option value="github">GitHub</option>
+                  {local && <option value="local">Local folder</option>}
+                </select>
+                <input
+                  name="location"
+                  placeholder="owner/name (e.g. facebook/react)"
+                  className={inputCls + " !w-64"}
+                  required
+                />
+                <input name="branch" placeholder="main" className={inputCls + " !w-24"} />
+              </ActionForm>
+            </>
+          )}
         </section>
       )}
 

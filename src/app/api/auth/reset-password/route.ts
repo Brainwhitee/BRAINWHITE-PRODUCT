@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { logServerError } from "@/lib/safe-error";
 import { resetTx } from "@/lib/domain/auth";
 import { createSession, homeFor } from "@/lib/auth";
 import { z } from "zod";
@@ -32,9 +33,9 @@ export async function POST(req: NextRequest) {
     const user = await db.user.findUniqueOrThrow({ where: { id: result.data.userId } });
     return NextResponse.json({ success: true, home: homeFor(user.role) });
   } catch (err: unknown) {
-    console.error("Reset password route error:", err);
+    logServerError("auth/reset-password", err);
     return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Internal server error" },
+      { error: "Something went wrong. Try again." },
       { status: 500 }
     );
   }
