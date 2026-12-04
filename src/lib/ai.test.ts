@@ -2,11 +2,9 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vites
 import { testDb } from "tests/setup";
 import { callAi, MAX_AI_ATTEMPTS } from "./ai";
 
-// callAi writes AiUsage rows to the test database; calls without context have no org.
-const suiteStart = new Date();
+// Attributed callAi calls write AiUsage rows to the test database; org deletion cascades to them.
 const orgIds: string[] = [];
 afterAll(async () => {
-  await testDb.aiUsage.deleteMany({ where: { orgId: null, userId: null, createdAt: { gte: suiteStart } } });
   await testDb.organisation.deleteMany({ where: { id: { in: orgIds } } });
 });
 

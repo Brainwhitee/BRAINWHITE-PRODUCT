@@ -42,7 +42,7 @@ async function main() {
   const isLocal = fs.existsSync(target) && fs.statSync(target).isDirectory();
   const t0 = Date.now();
   console.log(`\nInspecting ${isLocal ? "local folder" : "GitHub repo"}: ${target}${isLocal ? "" : ` @ ${branch}`}`);
-  const src = await loadSource(isLocal ? "local" : "github", isLocal ? path.resolve(target) : target, branch);
+  const src = await loadSource(isLocal ? "local" : "github", isLocal ? path.resolve(target) : target, branch, process.env.GITHUB_TOKEN);
 
   try {
     const readText = async (p: string) => fs.promises.readFile(`${src.root}/${p}`, "utf8").catch(() => "");

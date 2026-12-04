@@ -2,6 +2,7 @@ import { db } from "../db";
 import { notify, sendEmail } from "../mailer";
 import { computeMetrics, type Metrics } from "./metrics";
 import { callAi, isAiConfigured } from "../ai";
+import { orgRecipients } from "./org-refs";
 
 const DAY = 86400_000;
 const n = (v: number | null | undefined, unit = "") => (v == null ? "n/a" : `${v}${unit}`);
@@ -87,41 +88,65 @@ export async function generateReport(assignmentId: string, type: "WEEKLY" | "FIN
   const report = await db.report.create({
     data: { orgId: a.orgId, assignmentId, type, periodStart: start, periodEnd: end, metrics: JSON.stringify(m), narrative },
   });
-  const recipients = new Set([a.mentorId, a.path.createdBy].filter(Boolean) as string[]);
-  for (const id of recipients) {
-    const u = await db.user.findUnique({ where: { id } });
-    if (!u) continue;
+  for (const u of await orgRecipients(a.orgId, [a.mentorId, a.path.createdBy])) {
     await sendEmail(a.orgId, u.email, `${type === "FINAL" ? "Final" : "Weekly"} onboarding report: ${m.candidate.name}`, `${narrative}\n\nFull report: ${process.env.APP_URL}/reports/${report.id}`);
-    await notify(id, `${type === "FINAL" ? "Final" : "Weekly"} report ready`, m.candidate.name);
+    await notify(u.id, `${type === "FINAL" ? "Final" : "Weekly"} report ready`, m.candidate.name);
   }
   await db.report.update({ where: { id: report.id }, data: { sentAt: new Date() } });
   return report;
 }
 
+const errName = (e: unknown) => (e instanceof Error ? e.name : "unknown error");
+
 // Scheduled work: deadline reminders/alerts (ADM-20), weekly reports (ADM-24), final reports (ADM-25).
+// Each unit of work is isolated: one failure is counted in `failed` and logged by error class only
+// (messages can carry PII or connection strings), and the remaining work still runs.
 export async function runJobs() {
   const now = new Date();
-  const out = { reminders: 0, overdue: 0, weekly: 0, final: 0 };
+  const out = { reminders: 0, overdue: 0, weekly: 0, final: 0, failed: 0 };
+  const fail = (what: string, e: unknown) => {
+    out.failed++;
+    console.error(`[jobs] ${what} failed`, errName(e));
+  };
 
   const open = await db.taskAssignment.findMany({
     where: { status: { not: "DONE" } },
     include: { task: true, assignment: { include: { path: true } } },
   });
   for (const t of open) {
-    const left = t.dueAt.getTime() - now.getTime();
-    const cand = await db.user.findUnique({ where: { id: t.assignment.userId } });
-    if (!cand) continue;
-    if (left > 0 && left <= DAY && !t.reminderSent) {
-      await sendEmail(t.assignment.orgId, cand.email, `Reminder: "${t.task.title}" is due within 24h`, `Due ${t.dueAt.toString()}\n${process.env.APP_URL}/tasks/${t.id}`);
-      await notify(cand.id, "Task due within 24h", t.task.title);
-      await db.taskAssignment.update({ where: { id: t.id }, data: { reminderSent: true } });
-      out.reminders++;
-    }
-    if (left < 0 && !t.overdueAlerted) {
-      for (const id of new Set([t.assignment.mentorId, t.assignment.path.createdBy].filter(Boolean) as string[]))
-        await notify(id, "Task overdue", `${cand.name}: ${t.task.title}`);
-      await db.taskAssignment.update({ where: { id: t.id }, data: { overdueAlerted: true } });
-      out.overdue++;
+let claimed = false;
+    try {
+      const left = t.dueAt.getTime() - now.getTime();
+      // Org-scoped: a cross-tenant assignment must never resolve a foreign user.
+      const cand = await db.user.findFirst({ where: { id: t.assignment.userId, orgId: t.assignment.orgId } });
+      if (!cand) continue;
+      if (left > 0 && left <= DAY && !t.reminderSent) {
+        // Claim first so overlapping cron ticks cannot both send the reminder.
+        const res = await db.taskAssignment.updateMany({ where: { id: t.id, reminderSent: false }, data: { reminderSent: true } });
+        if (res.count > 0) {
+          claimed = true;
+          await sendEmail(t.assignment.orgId, cand.email, `Reminder: "${t.task.title}" is due within 24h`, `Due ${t.dueAt.toString()}\n${process.env.APP_URL}/tasks/${t.id}`);
+          await notify(cand.id, "Task due within 24h", t.task.title);
+          claimed = false;
+          out.reminders++;
+        }
+      }
+      if (left < 0 && !t.overdueAlerted) {
+        for (const u of await orgRecipients(t.assignment.orgId, [t.assignment.mentorId, t.assignment.path.createdBy]))
+          await notify(u.id, "Task overdue", `${cand.name}: ${t.task.title}`);
+        await db.taskAssignment.update({ where: { id: t.id }, data: { overdueAlerted: true } });
+        out.overdue++;
+      }
+    } catch (e) {
+      fail("task reminder/alert", e);
+      if (claimed) {
+        // Release the claim so a later tick retries (at-least-once delivery).
+        try {
+          await db.taskAssignment.updateMany({ where: { id: t.id, reminderSent: true }, data: { reminderSent: false } });
+        } catch (releaseErr) {
+          fail("reminder claim release", releaseErr);
+        }
+      }
     }
   }
 
@@ -130,14 +155,22 @@ export async function runJobs() {
     const last = a.reports.filter((r) => r.type === "WEEKLY").sort((x, y) => y.createdAt.getTime() - x.createdAt.getTime())[0];
     const since = last ? last.createdAt : a.startDate;
     if (a.startDate <= now && now.getTime() - since.getTime() >= 7 * DAY) {
-      await generateReport(a.id, "WEEKLY");
-      out.weekly++;
+      try {
+        await generateReport(a.id, "WEEKLY");
+        out.weekly++;
+      } catch (e) {
+        fail("weekly report", e);
+      }
     }
   }
   const completed = await db.assignment.findMany({ where: { status: "COMPLETED", reports: { none: { type: "FINAL" } } } });
   for (const a of completed) {
-    await generateReport(a.id, "FINAL");
-    out.final++;
+    try {
+      await generateReport(a.id, "FINAL");
+      out.final++;
+    } catch (e) {
+      fail("final report", e);
+    }
   }
   return out;
 }

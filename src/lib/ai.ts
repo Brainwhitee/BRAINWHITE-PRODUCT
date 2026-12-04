@@ -294,10 +294,12 @@ function logAiCall(entry: {
 }
 
 // Execute AI call with automatic multi-provider failover, bounded by an overall deadline
-// and MAX_AI_ATTEMPTS. Every call that reached a provider writes one AiUsage row (best-effort).
+// and MAX_AI_ATTEMPTS. Calls with an attribution context write one AiUsage row (best-effort);
+// the public support chat passes explicit nulls so anonymous usage is still counted.
 export async function callAi(options: AiRequestOptions, context: AiCallContext = {}): Promise<AiResult> {
   const result = await runChain(options);
-  if (result.lastAttempt) {
+  const attributed = context.orgId !== undefined || context.userId !== undefined;
+  if (result.lastAttempt && attributed) {
     await recordAiUsage(db, {
       orgId: context.orgId ?? null,
       userId: context.userId ?? null,
