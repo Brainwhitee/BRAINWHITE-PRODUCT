@@ -118,11 +118,13 @@ export async function retrieve(
   const current = opts.currentChunkId
     ? await db.chunk.findFirst({
         where: {
-          id: opts.currentChunkId,
-          module: { repo: { orgId } },
-          ...(codeScope
-            ? { id: { in: codeScope.chunkIds }, repoId: { in: codeScope.repoIds } }
-            : {}),
+          AND: [
+            { id: opts.currentChunkId },
+            { module: { repo: { orgId } } },
+            ...(codeScope
+              ? [{ id: { in: codeScope.chunkIds } }, { repoId: { in: codeScope.repoIds } }]
+              : []),
+          ],
         },
       })
     : null;
@@ -163,12 +165,14 @@ export async function retrieve(
   const files = repoIds.length
     ? await db.file.findMany({
         where: {
-          repoId: { in: repoIds },
           path: { in: wantedPaths },
           deletedAt: null,
-          ...(codeScope
-            ? { id: { in: codeScope.fileIds }, repoId: { in: codeScope.repoIds } }
-            : {}),
+          AND: [
+            { repoId: { in: repoIds } },
+            ...(codeScope
+              ? [{ id: { in: codeScope.fileIds } }, { repoId: { in: codeScope.repoIds } }]
+              : []),
+          ],
         },
         select: { id: true, repoId: true, path: true, content: true },
       })
