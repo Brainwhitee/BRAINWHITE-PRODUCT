@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { logServerError } from "@/lib/safe-error";
 import { loginTx } from "@/lib/domain/auth";
 import { createSession, homeFor } from "@/lib/auth";
 import { audit } from "@/lib/audit";
@@ -56,9 +57,9 @@ export async function POST(req: NextRequest) {
     await createSession(result.data.userId);
     return NextResponse.json({ success: true, home: homeFor(result.data.role) });
   } catch (err: unknown) {
-    console.error("Login route error:", err);
+    logServerError("auth/login", err);
     return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Internal login error" },
+      { error: "Sign-in failed. Try again." },
       { status: 500 }
     );
   }

@@ -224,7 +224,7 @@ export default async function PathBuilder({
           {manage && (
             <section className="mt-6 rounded-lg border bg-white p-4 text-sm">
               <h2 className="mb-2 font-medium">Assign</h2>
-              <ActionForm action={assignPath} submit="Assign and email" className="space-y-2">
+              <ActionForm action={assignPath} submit="Assign" className="space-y-2">
                 <input type="hidden" name="pathId" value={path.id} />
                 <input name="email" type="email" placeholder="candidate@email.com (invited if new)" className={inputCls} required />
                 <div className="flex gap-2">

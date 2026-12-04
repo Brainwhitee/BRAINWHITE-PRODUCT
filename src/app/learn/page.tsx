@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { requireUser } from "@/lib/auth";
+import { mustLinkGithubFirst } from "@/lib/domain/github-gate";
+import { isGithubOAuthConfigured } from "@/lib/config";
 import { db } from "@/lib/db";
 import { assignmentProgress } from "@/lib/domain/assign";
 import { Shell } from "@/components/Shell";
@@ -9,8 +11,8 @@ import { ArrowRight, BookOpen, CheckCircle2, Clock, Sparkles } from "lucide-reac
 
 export default async function Learn() {
   const me = await requireUser();
-  // Candidates cannot enter the app until GitHub is linked (PLT-03)
-  if (me.role === "CANDIDATE" && !me.githubUserId) redirect("/connect-github");
+  // Candidates link GitHub first when linking is available (PLT-03); without GitHub sign-in they still learn.
+  if (mustLinkGithubFirst(me)) redirect("/connect-github");
   if (me.role === "OWNER" || me.role === "MANAGER" || me.role === "MENTOR") redirect("/paths");
 
   const assignments = await db.assignment.findMany({
@@ -32,11 +34,35 @@ export default async function Learn() {
             Hi, {me.name}
           </h1>
           <p className="text-sm text-slate-600 mt-0.5">
-            GitHub linked as{" "}
-            <span className="font-semibold text-slate-900">@{me.githubUsername}</span>. Your active learning journey:
+            {me.githubUsername ? (
+              <>
+                GitHub linked as{" "}
+                <span className="font-semibold text-slate-900">@{me.githubUsername}</span>. Your active learning journey:
+              </>
+            ) : isGithubOAuthConfigured() ? (
+              <>
+                GitHub is not linked.{" "}
+                <Link className="font-semibold text-slate-900 underline" href="/connect-github">
+                  Link GitHub
+                </Link>{" "}
+                to have your pull requests tracked.
+              </>
+            ) : (
+              <>GitHub is not configured for this workspace, so pull requests are not tracked yet. You can still learn.</>
+            )}
           </p>
         </div>
       </div>
+
+      {rows.length > 0 && (
+        <Link
+          href="/learn/next"
+          className="mb-6 inline-flex items-center gap-1.5 rounded-lg bg-black px-3 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+        >
+          <span>What to do next</span>
+          <ArrowRight className="size-3" />
+        </Link>
+      )}
 
       {rows.length === 0 && (
         <div className="rounded-2xl border border-dashed border-slate-300 p-8 text-center bg-white shadow-xs">

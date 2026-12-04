@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { logServerError } from "@/lib/safe-error";
 import { requireUser } from "@/lib/auth";
 import { callAi, type ChatMessage, type AiTask } from "@/lib/ai";
 
@@ -79,7 +80,7 @@ export async function POST(req: NextRequest) {
 
     if (!result.text) {
       return NextResponse.json(
-        { error: "Failed to generate diagram. Please configure GEMINI_API_KEY or GROQ_API_KEY." },
+        { error: "Diagram generation is not available right now. Ask your administrator to check the AI configuration." },
         { status: 500 }
       );
     }
@@ -106,7 +107,7 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({ diagram });
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : "Failed to generate diagram";
-    return NextResponse.json({ error: msg }, { status: 500 });
+    logServerError("diagrams", err);
+    return NextResponse.json({ error: "Failed to generate diagram. Try again." }, { status: 500 });
   }
 }

@@ -4,6 +4,8 @@ import { db } from "@/lib/db";
 import { can } from "@/lib/rbac";
 import { computeMetrics } from "@/lib/domain/metrics";
 import { averagePct } from "@/lib/domain/path-progress";
+import { firstRunChecklist } from "@/lib/domain/first-run";
+import { FirstRunChecklist } from "@/components/FirstRunChecklist";
 import { Shell } from "@/components/Shell";
 import { runJobsNow } from "../people/actions";
 import Card, { CardData } from "@/components/ui/course-design-cards";
@@ -34,7 +36,7 @@ export default async function Dashboard({
   const me = await requirePermission("members:view");
   const sp = await searchParams;
 
-  const [members, pending, assignments, paths, usersList] = await Promise.all([
+  const [members, pending, assignments, paths, usersList, checklist] = await Promise.all([
     db.user.count({ where: { orgId: me.orgId, status: "ACTIVE" } }),
     db.invitation.count({ where: { orgId: me.orgId, status: "PENDING" } }),
     db.assignment.findMany({
@@ -44,6 +46,7 @@ export default async function Dashboard({
     }),
     db.learningPath.findMany({ where: { orgId: me.orgId }, include: { sections: true } }),
     db.user.findMany({ where: { orgId: me.orgId } }),
+    firstRunChecklist(me),
   ]);
 
   const userMap = new Map(usersList.map((u) => [u.id, u]));
@@ -90,6 +93,8 @@ export default async function Dashboard({
           </form>
         )}
       </div>
+
+      {checklist && <FirstRunChecklist steps={checklist} />}
 
       {/* 2. STATISTIC METRIC CARDS (Inspired by 21st.dev statistics-card-2 / bento) */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
