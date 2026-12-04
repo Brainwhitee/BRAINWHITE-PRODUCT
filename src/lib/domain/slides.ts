@@ -162,7 +162,10 @@ export async function generateSlides(input: GenerateSlidesInput): Promise<SlideD
         }),
       },
     ];
-    const result = await callAi({ task: "summary", messages, maxTokens: 3500, temperature: 0.3, timeoutMs: 35000 });
+    const result = await callAi(
+      { task: "summary", messages, maxTokens: 3500, temperature: 0.3, timeoutMs: 35000 },
+      { orgId: input.orgId, userId: input.userId, usageTask: "slides" }
+    );
     if (!result.text) throw new Error("empty AI response");
     parsed = generatedDeckSchema.parse(parseModelJson(result.text));
   } catch (err) {

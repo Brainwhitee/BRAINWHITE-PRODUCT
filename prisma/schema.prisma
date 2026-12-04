@@ -29,6 +29,7 @@ model Organisation {
   githubEvents GithubEvent[]
   slideDecks   SlideDeck[]
   jobs         Job[]
+  aiUsage      AiUsage[]
 }
 
 // role: OWNER | MANAGER | MENTOR | CANDIDATE
@@ -52,6 +53,7 @@ model User {
   slideDecks       SlideDeck[]
   authTokens       AuthToken[]
   oauthAccounts    OAuthAccount[]
+  aiUsage          AiUsage[]
 
   @@index([orgId])
 }
@@ -588,4 +590,27 @@ model Job {
   @@index([status, nextAttemptAt])
   @@index([status, leaseExpiresAt])
   @@index([orgId, status, createdAt])
+}
+
+// One row per callAi() call, for cost per org / per user / per task. Counts and timings only:
+// never prompt text, answers or PII. orgId is null for the public support chat.
+// task: chat | summary | report | slides | diagram | public_chat
+model AiUsage {
+  id           String        @id @default(cuid())
+  orgId        String?
+  org          Organisation? @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  userId       String?
+  user         User?         @relation(fields: [userId], references: [id], onDelete: SetNull)
+  task         String
+  provider     String
+  model        String
+  inputTokens  Int?
+  outputTokens Int?
+  latencyMs    Int
+  ok           Boolean
+  createdAt    DateTime      @default(now())
+
+  @@index([orgId, createdAt])
+  @@index([task, createdAt])
+  @@index([userId])
 }

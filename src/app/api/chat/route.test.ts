@@ -181,6 +181,9 @@ describe("POST /api/chat", () => {
     expect(rows[1].id).toBe(json.id);
     const counter = await testDb.loginAttempt.findUnique({ where: { key: `chat:user:${user.id}` } });
     expect(counter?.failures).toBe(1);
+    const usage = await testDb.aiUsage.findMany({ where: { orgId: org.id } });
+    expect(usage).toHaveLength(1);
+    expect(usage[0]).toMatchObject({ userId: user.id, task: "chat", provider: "groq", inputTokens: 100, outputTokens: 10, ok: true });
   });
 
   it("returns 401 when not logged in", async () => {
@@ -388,5 +391,8 @@ describe("POST /api/chat", () => {
     const json = await res.json();
     expect(typeof json.answer).toBe("string");
     expect(json.answer.length).toBeGreaterThan(0);
+    const usage = await testDb.aiUsage.findMany({ where: { orgId: org.id } });
+    expect(usage).toHaveLength(1);
+    expect(usage[0]).toMatchObject({ task: "chat", ok: false, inputTokens: null, outputTokens: null });
   });
 });

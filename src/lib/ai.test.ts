@@ -1,5 +1,12 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { testDb } from "tests/setup";
 import { callAi, MAX_AI_ATTEMPTS } from "./ai";
+
+// Attributed callAi calls write AiUsage rows to the test database; org deletion cascades to them.
+const orgIds: string[] = [];
+afterAll(async () => {
+  await testDb.organisation.deleteMany({ where: { id: { in: orgIds } } });
+});
 
 // Only the provider HTTP boundary (global fetch) is mocked; callAi's chain, deadline and parsing run for real.
 const PROVIDER_KEYS = [
@@ -116,5 +123,66 @@ describe("callAi", () => {
     vi.spyOn(console, "info").mockImplementation(() => {});
     const res = await callAi({ task: "chat", messages });
     expect(res.usage).toMatchObject({ provider: "groq", inputTokens: null, outputTokens: null });
+  });
+});
+
+describe("callAi usage ledger", () => {
+  async function makeOrgUser() {
+    const s = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const org = await testDb.organisation.create({ data: { name: "Ledger", slug: `ledger-${s}` } });
+    orgIds.push(org.id);
+    const user = await testDb.user.create({ data: { orgId: org.id, name: "U", email: `ledger-${s}@example.com`, role: "CANDIDATE" } });
+    return { org, user };
+  }
+
+  it("writes one row with org, user, task, model and tokens, and no prompt text", async () => {
+    const { org, user } = await makeOrgUser();
+    vi.stubEnv("GROQ_API_KEY", "gk-test");
+    fetchMock.mockResolvedValueOnce(json({ choices: [{ message: { content: "ok" } }], usage: { prompt_tokens: 321, completion_tokens: 45 } }));
+    vi.spyOn(console, "info").mockImplementation(() => {});
+
+    const res = await callAi({ task: "summary", messages }, { orgId: org.id, userId: user.id, usageTask: "slides" });
+
+    expect(res.text).toBe("ok");
+    const rows = await testDb.aiUsage.findMany({ where: { orgId: org.id } });
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      userId: user.id, task: "slides", provider: "groq", inputTokens: 321, outputTokens: 45, ok: true,
+    });
+    expect(rows[0].latencyMs).toBeGreaterThanOrEqual(0);
+    expect(JSON.stringify(rows[0])).not.toMatch(/SECRET-PROMPT-TEXT|alice@example\.com|system prompt/);
+  });
+
+  it("writes ok=false with the last attempted model when every provider fails", async () => {
+    const { org } = await makeOrgUser();
+    vi.stubEnv("GROQ_API_KEY", "gk-test");
+    fetchMock.mockImplementation(async () => json({ error: "down" }, 503));
+    vi.spyOn(console, "info").mockImplementation(() => {});
+
+    const res = await callAi({ task: "chat", messages }, { orgId: org.id });
+
+    expect(res.text).toBeNull();
+    const rows = await testDb.aiUsage.findMany({ where: { orgId: org.id } });
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ task: "chat", provider: "groq", model: "llama-3.1-8b-instant", ok: false, inputTokens: null, outputTokens: null, userId: null });
+  });
+
+  it("writes nothing when no provider is configured", async () => {
+    const { org } = await makeOrgUser();
+    await callAi({ task: "chat", messages }, { orgId: org.id });
+    expect(await testDb.aiUsage.count({ where: { orgId: org.id } })).toBe(0);
+  });
+
+  it("still returns the answer when the usage insert fails", async () => {
+    vi.stubEnv("GROQ_API_KEY", "gk-test");
+    fetchMock.mockResolvedValueOnce(json({ choices: [{ message: { content: "still answered" } }] }));
+    vi.spyOn(console, "info").mockImplementation(() => {});
+
+    // A nonexistent org makes the insert fail on its foreign key.
+    const res = await callAi({ task: "chat", messages }, { orgId: "org-that-does-not-exist" });
+
+    expect(res.text).toBe("still answered");
+    expect(vi.mocked(console.warn)).toHaveBeenCalledWith(expect.stringMatching(/^\[ai-usage\] could not record usage for task chat/));
+    expect(await testDb.aiUsage.count({ where: { orgId: "org-that-does-not-exist" } })).toBe(0);
   });
 });

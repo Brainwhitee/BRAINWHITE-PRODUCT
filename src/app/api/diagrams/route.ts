@@ -103,7 +103,7 @@ export async function POST(req: NextRequest) {
       messages,
       maxTokens: 2000,
       temperature: 0.3,
-    });
+    }, { orgId: user.orgId, userId: user.id, usageTask: "diagram" });
 
     if (!result.text) throw new Error("Empty AI response");
 

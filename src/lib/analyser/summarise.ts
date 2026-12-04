@@ -1,12 +1,13 @@
-import { callAi, isAiConfigured } from "../ai";
+import { callAi, isAiConfigured, type AiCallContext } from "../ai";
 import { maxLlmSummaries } from "../config";
 
 // Summaries state only what the analyser saw: file paths, languages, symbol names, doc comments and import edges.
 // Nothing here guesses what a module is "for" from its folder name; when an AI provider is configured it gets the same
 // facts and is told not to invent purpose.
 
-export type LlmStats = { calls: number; budget: number; failures: number };
-export const newStats = (): LlmStats => ({ calls: 0, budget: maxLlmSummaries(), failures: 0 });
+// ctx attributes the run's AI calls to its org in the AiUsage ledger.
+export type LlmStats = { calls: number; budget: number; failures: number; ctx: AiCallContext };
+export const newStats = (ctx: AiCallContext = {}): LlmStats => ({ calls: 0, budget: maxLlmSummaries(), failures: 0, ctx });
 
 export const llmEnabled = () => isAiConfigured();
 
@@ -22,16 +23,19 @@ async function callLlm(prompt: string, stats: LlmStats): Promise<string | null> 
   if (!llmEnabled() || stats.failures >= 2 || stats.calls >= stats.budget) return null;
   stats.calls++;
   try {
-    const { text } = await callAi({
-      task: "summary",
-      messages: [
-        { role: "system", content: GROUNDED_SYSTEM },
-        { role: "user", content: prompt },
-      ],
-      maxTokens: 200,
-      temperature: 0.1,
-      timeoutMs: 12000,
-    });
+    const { text } = await callAi(
+      {
+        task: "summary",
+        messages: [
+          { role: "system", content: GROUNDED_SYSTEM },
+          { role: "user", content: prompt },
+        ],
+        maxTokens: 200,
+        temperature: 0.1,
+        timeoutMs: 12000,
+      },
+      stats.ctx
+    );
     const trimmed = text?.trim();
     if (!trimmed) {
       stats.failures++;

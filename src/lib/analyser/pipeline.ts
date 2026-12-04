@@ -323,7 +323,8 @@ export async function syncRepository(repoId: string): Promise<string> {
 
     // ---- 7. Module & repository summaries: facts from the graph; AI text (grounded in the same facts) for the top modules ----
     await progress("Generating architectural blueprint");
-    const stats = newStats();
+    // Attribute the import's AI calls to its org in the AiUsage ledger.
+    const stats = newStats({ orgId: repo.orgId });
     const modules = await db.module.findMany({ where: { repoId }, include: { files: { select: { path: true, language: true } } } });
     const inboundByFile = new Map<string, number>();
     for (const tos of fileGraph.values()) for (const t of tos) inboundByFile.set(t, (inboundByFile.get(t) ?? 0) + 1);
