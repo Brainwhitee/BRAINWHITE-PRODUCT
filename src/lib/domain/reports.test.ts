@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { testDb } from "tests/setup";
 import { seedReportOrg } from "../../../tests/report-fixtures";
+import { serialiseWithScheduler } from "../../../tests/scheduler-lock";
 
 // LLM boundary only: a slow, grounded rewrite widens the race window between two overlapping ticks.
 const ai = vi.hoisted(() => ({
@@ -17,6 +18,9 @@ import { generateReport, JOBS_PAGE_SIZE, runJobs } from "@/lib/domain/reports";
 
 const orgIds: string[] = [];
 let savedResend: string | undefined;
+
+// Counts this file's own alerts and reports, so a concurrent global scheduler run from another file would break it.
+serialiseWithScheduler();
 
 beforeEach(() => {
   savedResend = process.env.RESEND_API_KEY;

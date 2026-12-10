@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { testDb } from "tests/setup";
 import { seedReportOrg } from "../../../tests/report-fixtures";
+import { serialiseWithScheduler } from "../../../tests/scheduler-lock";
 import { newToken, sha256 } from "@/lib/crypto";
 
 let sessionToken: string | undefined;
@@ -14,6 +15,9 @@ import { runJobsNow } from "./actions";
 
 const orgIds: string[] = [];
 let savedResend: string | undefined;
+
+// Asserts another org is untouched, so a concurrent global scheduler run from another file would break it.
+serialiseWithScheduler();
 
 async function loginAs(userId: string) {
   sessionToken = newToken();
