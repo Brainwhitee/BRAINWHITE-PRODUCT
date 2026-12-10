@@ -69,6 +69,14 @@ scripts/seed.ts          demo data
 
 Useful: `npm run typecheck`, `npm run build`, `npx prisma studio`.
 
+## End-to-end tests (Playwright)
+
+`npm run test:e2e` runs the critical flows in `e2e/` (signup, logout, login, wrong password, logged-out redirect, invite acceptance) in Chromium against the production build. It is not part of `npm test`; CI runs it in the separate `e2e` job.
+
+- Database: only `TEST_DATABASE_URL` (read from `.env`, or the environment in CI). The run refuses any host other than `localhost`/`127.0.0.1`, and the server gets `DATABASE_URL` set to that value. Migrate it first: `powershell -File scripts/ops/test-db.ps1 deploy`.
+- Server: `playwright.config.ts` runs `npm run build && npm run start -- --port 3100` (override with `E2E_PORT`). Every key in `.env`/`.env.example` is blanked for that server, so no AI, email, OAuth or GitHub integration is called. `E2E_SKIP_BUILD=1` reuses whatever build is in `.next`; use it only right after a full e2e run, because a normal `npm run build` inlines `NEXT_PUBLIC_*` values from `.env`.
+- Browser: `npx playwright install chromium` once. Tests run with one worker, use unique `@e2e.brainwhite.test` emails and delete the organisations and rate-limit rows they create.
+
 ## Known gaps
 
 Deliberately left for the team (roughly in priority order):

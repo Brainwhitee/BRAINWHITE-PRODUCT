@@ -3,15 +3,17 @@ import { requirePermission } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { can } from "@/lib/rbac";
 import { computeMetrics } from "@/lib/domain/metrics";
+import { averagePct } from "@/lib/domain/path-progress";
+import { firstRunChecklist } from "@/lib/domain/first-run";
+import { FirstRunChecklist } from "@/components/FirstRunChecklist";
 import { Shell } from "@/components/Shell";
 import { runJobsNow } from "../people/actions";
+import { progressNotes } from "@/lib/domain/progress-notes";
 import Card, { CardData } from "@/components/ui/course-design-cards";
 import {
   Users,
   Rocket,
-  AlertTriangle,
   MailCheck,
-  CheckCircle2,
   GitPullRequest,
   Clock,
   ArrowRight,
@@ -25,13 +27,6 @@ import {
 
 const COLORS = ["blue", "green", "orange", "red"];
 
-const stockAvatars = [
-  "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=100&h=100&fit=crop&crop=faces",
-  "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=100&h=100&fit=crop&crop=faces",
-  "https://images.unsplash.com/photo-1494790108377-be9c29b29330?w=100&h=100&fit=crop&crop=faces",
-  "https://images.unsplash.com/photo-1517841905240-472988babdf9?w=100&h=100&fit=crop&crop=faces",
-];
-
 export default async function Dashboard({
   searchParams,
 }: {
@@ -40,7 +35,7 @@ export default async function Dashboard({
   const me = await requirePermission("members:view");
   const sp = await searchParams;
 
-  const [members, pending, assignments, paths, usersList] = await Promise.all([
+  const [members, pending, assignments, paths, usersList, checklist] = await Promise.all([
     db.user.count({ where: { orgId: me.orgId, status: "ACTIVE" } }),
     db.invitation.count({ where: { orgId: me.orgId, status: "PENDING" } }),
     db.assignment.findMany({
@@ -50,6 +45,7 @@ export default async function Dashboard({
     }),
     db.learningPath.findMany({ where: { orgId: me.orgId }, include: { sections: true } }),
     db.user.findMany({ where: { orgId: me.orgId } }),
+    firstRunChecklist(me),
   ]);
 
   const userMap = new Map(usersList.map((u) => [u.id, u]));
@@ -79,7 +75,7 @@ export default async function Dashboard({
             Engineering Overview
           </h1>
           <p className="text-xs text-slate-500 mt-0.5">
-            Cohort progress, pull request health, and developer onboarding telemetry.
+            Learner progress, tasks and pull requests across your team.
           </p>
         </div>
 
@@ -88,27 +84,29 @@ export default async function Dashboard({
             <button
               type="submit"
               className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-xl bg-black text-white text-xs font-semibold hover:bg-slate-800 transition-all duration-150 shadow-2xs cursor-pointer"
-              title="Trigger automated deadline reminders, weekly summaries, and risk audits"
+              title="Send due-date reminders and generate weekly reports now"
             >
               <Play className="size-3 fill-current" />
-              <span>Run Background Jobs</span>
+              <span>Run reminders and reports now</span>
             </button>
           </form>
         )}
       </div>
 
+      {checklist && <FirstRunChecklist steps={checklist} />}
+
       {/* 2. STATISTIC METRIC CARDS (Inspired by 21st.dev statistics-card-2 / bento) */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
         {/* Metric 1: Active Members */}
         <div className="relative overflow-hidden rounded-2xl bg-white p-5 border border-slate-200/80 shadow-xs hover:shadow-md transition-shadow">
-          <div className="w-10 h-10 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center font-bold">
+          <div className="w-10 h-10 rounded-xl bg-slate-100 text-slate-700 flex items-center justify-center font-bold">
             <Users className="size-5" />
           </div>
           <div className="mt-4">
             <div className="text-2xl font-bold text-slate-950 tracking-tight">{members}</div>
             <div className="text-xs font-semibold text-slate-500 mt-0.5">Active Team Members</div>
           </div>
-          <div className="mt-3 pt-3 border-t border-slate-100 text-[11px] text-slate-500 flex items-center justify-between">
+          <div className="mt-3 pt-3 border-t border-slate-100 text-xs text-slate-500 flex items-center justify-between">
             <span>Engineering Org</span>
             <span className="font-semibold text-slate-700">{userMap.size} total accounts</span>
           </div>
@@ -116,51 +114,49 @@ export default async function Dashboard({
 
         {/* Metric 2: Active Onboardings */}
         <div className="relative overflow-hidden rounded-2xl bg-white p-5 border border-slate-200/80 shadow-xs hover:shadow-md transition-shadow">
-          <div className="w-10 h-10 rounded-xl bg-purple-50 text-purple-600 flex items-center justify-center font-bold">
+          <div className="w-10 h-10 rounded-xl bg-slate-100 text-slate-700 flex items-center justify-center font-bold">
             <Rocket className="size-5" />
           </div>
           <div className="mt-4">
             <div className="text-2xl font-bold text-slate-950 tracking-tight">{rows.length}</div>
             <div className="text-xs font-semibold text-slate-500 mt-0.5">Active Onboardings</div>
           </div>
-          <div className="mt-3 pt-3 border-t border-slate-100 text-[11px] text-slate-500 flex items-center justify-between">
+          <div className="mt-3 pt-3 border-t border-slate-100 text-xs text-slate-500 flex items-center justify-between">
             <span>Assigned paths</span>
             <span className="font-semibold text-slate-700">{paths.length} available</span>
           </div>
         </div>
 
-        {/* Metric 3: At Risk */}
+        {/* Metric 3: Needs a check-in */}
         <div className="relative overflow-hidden rounded-2xl bg-white p-5 border border-slate-200/80 shadow-xs hover:shadow-md transition-shadow">
-          <div className={`w-10 h-10 rounded-xl flex items-center justify-center font-bold ${
-            atRisk > 0 ? "bg-red-50 text-red-600" : "bg-emerald-50 text-emerald-600"
-          }`}>
-            {atRisk > 0 ? <AlertTriangle className="size-5" /> : <CheckCircle2 className="size-5" />}
+          <div className="w-10 h-10 rounded-xl bg-slate-100 text-slate-700 flex items-center justify-center font-bold">
+            <Clock className="size-5" />
           </div>
           <div className="mt-4">
-            <div className={`text-2xl font-bold tracking-tight ${atRisk > 0 ? "text-red-600" : "text-slate-950"}`}>
+            <div className="text-2xl font-bold tracking-tight text-slate-950">
               {atRisk}
             </div>
-            <div className="text-xs font-semibold text-slate-500 mt-0.5">Candidates At Risk</div>
+            <div className="text-xs font-semibold text-slate-500 mt-0.5">Learners to check in with</div>
           </div>
-          <div className="mt-3 pt-3 border-t border-slate-100 text-[11px] text-slate-500 flex items-center justify-between">
-            <span>Risk threshold</span>
+          <div className="mt-3 pt-3 border-t border-slate-100 text-xs text-slate-500 flex items-center justify-between">
+            <span>Past due or inactive</span>
             <Link href="/dashboard?risk=1" className="font-semibold text-indigo-700 hover:underline">
-              Filter at risk →
+              Show these →
             </Link>
           </div>
         </div>
 
         {/* Metric 4: Pending Invites */}
         <div className="relative overflow-hidden rounded-2xl bg-white p-5 border border-slate-200/80 shadow-xs hover:shadow-md transition-shadow">
-          <div className="w-10 h-10 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center font-bold">
+          <div className="w-10 h-10 rounded-xl bg-slate-100 text-slate-700 flex items-center justify-center font-bold">
             <MailCheck className="size-5" />
           </div>
           <div className="mt-4">
             <div className="text-2xl font-bold text-slate-950 tracking-tight">{pending}</div>
             <div className="text-xs font-semibold text-slate-500 mt-0.5">Pending Invitations</div>
           </div>
-          <div className="mt-3 pt-3 border-t border-slate-100 text-[11px] text-slate-500 flex items-center justify-between">
-            <span>Candidate queue</span>
+          <div className="mt-3 pt-3 border-t border-slate-100 text-xs text-slate-500 flex items-center justify-between">
+            <span>Awaiting acceptance</span>
             <Link href="/team" className="font-semibold text-indigo-700 hover:underline">
               Manage team →
             </Link>
@@ -184,21 +180,27 @@ export default async function Dashboard({
 
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
             {paths.slice(0, 3).map((p, idx) => {
-              const totalModules = p.sections ? p.sections.length : 0;
-              const activeCount = rows.filter((r) => r.a.pathId === p.id).length;
+              const pathRows = rows.filter((r) => r.a.pathId === p.id);
+              const activeCount = pathRows.length;
+              const avgCompletion = averagePct(pathRows.map((r) => r.m.learning.completionPct));
+              const people = pathRows.slice(0, 2).flatMap(({ a }) => {
+                const u = userMap.get(a.userId);
+                if (!u) return [];
+                return [{
+                  name: u.name,
+                  imgSrc: u.githubUsername ? `https://github.com/${u.githubUsername}.png?size=64` : undefined,
+                }];
+              });
               const cardData: CardData = {
                 id: p.id,
                 colorClass: COLORS[idx % COLORS.length],
                 date: p.type.replace(/_/g, " ").toLowerCase(),
                 title: p.title,
                 description: p.role ? `Role: ${p.role}` : "Core Curriculum Track",
-                progressPercent: p.status === "PUBLISHED" ? "100%" : "50%",
+                progressPercent: avgCompletion != null ? `${avgCompletion}%` : undefined,
                 progressValue: `${activeCount} in progress`,
                 countdownText: `${p.status.toLowerCase()}`,
-                imgSrc1: stockAvatars[idx % stockAvatars.length],
-                imgAlt1: "Mentor 1",
-                imgSrc2: stockAvatars[(idx + 1) % stockAvatars.length],
-                imgAlt2: "Mentor 2",
+                people,
                 href: `/paths/${p.id}`,
               };
               return <Card key={p.id} data={cardData} />;
@@ -213,7 +215,7 @@ export default async function Dashboard({
         <div className="p-4 sm:p-5 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <Activity className="size-4 text-slate-700" />
-            <h2 className="font-bold text-slate-950 text-base">Cohort Performance & Progress</h2>
+            <h2 className="font-bold text-slate-950 text-base">Learner progress</h2>
           </div>
 
           {/* Filter Pills */}
@@ -226,18 +228,17 @@ export default async function Dashboard({
                   : "bg-slate-100 text-slate-600 hover:bg-slate-200"
               }`}
             >
-              All Cohorts
+              All learners
             </Link>
             <Link
               href="/dashboard?risk=1"
-              className={`px-3 py-1.5 rounded-lg font-semibold transition-colors flex items-center gap-1.5 ${
+              className={`px-3 py-1.5 rounded-lg font-semibold transition-colors ${
                 sp.risk === "1"
-                  ? "bg-red-600 text-white shadow-2xs"
-                  : "bg-red-50 text-red-700 hover:bg-red-100 border border-red-200/50"
+                  ? "bg-black text-white shadow-2xs"
+                  : "bg-slate-100 text-slate-600 hover:bg-slate-200"
               }`}
             >
-              <AlertTriangle className="size-3" />
-              <span>At Risk ({atRisk})</span>
+              <span>Needs a check-in ({atRisk})</span>
             </Link>
             {paths.map((p) => (
               <Link
@@ -258,16 +259,16 @@ export default async function Dashboard({
         {/* Responsive Table */}
         <div className="overflow-x-auto">
           <table className="w-full text-left text-sm">
-            <thead className="bg-slate-50/80 text-[11px] font-bold uppercase tracking-wider text-slate-500 border-b border-slate-100">
+            <thead className="bg-slate-50/80 text-xs font-bold uppercase tracking-wider text-slate-500 border-b border-slate-100">
               <tr>
-                <th className="px-4 py-3.5">Candidate</th>
+                <th className="px-4 py-3.5">Learner</th>
                 <th className="px-4 py-3.5">Assigned Track</th>
                 <th className="px-4 py-3.5">Curriculum</th>
                 <th className="px-4 py-3.5">Tasks Done</th>
                 <th className="px-4 py-3.5">On-Time</th>
-                <th className="px-4 py-3.5">Avg PR Quality</th>
+                <th className="px-4 py-3.5">PR review rounds</th>
                 <th className="px-4 py-3.5">Last Active</th>
-                <th className="px-4 py-3.5">Status & Risk</th>
+                <th className="px-4 py-3.5">Status</th>
                 <th className="px-4 py-3.5 text-right">Actions</th>
               </tr>
             </thead>
@@ -276,15 +277,15 @@ export default async function Dashboard({
                 <tr>
                   <td colSpan={9} className="px-6 py-12 text-center text-slate-500">
                     <Users className="size-8 mx-auto text-slate-300 mb-2" />
-                    <p className="font-semibold text-slate-800">No active candidate onboardings match this filter.</p>
+                    <p className="font-semibold text-slate-800">No active learners match this filter.</p>
                     <p className="text-xs text-slate-500 mt-1">Publish a path and assign it to an engineer to view realtime progress.</p>
                   </td>
                 </tr>
               ) : (
                 shown.map(({ a, m }) => {
                   const candidate = userMap.get(a.userId);
-                  const candidateName = candidate?.name || "Unknown Candidate";
-                  const hasRisk = m.overall.riskFlags.length > 0;
+                  const candidateName = candidate?.name || "Unknown learner";
+                  const notes = progressNotes(m, now);
 
                   return (
                     <tr key={a.id} className="hover:bg-slate-50/60 transition-colors">
@@ -312,7 +313,7 @@ export default async function Dashboard({
                               {candidateName}
                             </Link>
                             {candidate?.githubUsername && (
-                              <span className="text-[11px] text-slate-400">
+                              <span className="text-xs text-slate-500">
                                 @{candidate.githubUsername}
                               </span>
                             )}
@@ -325,9 +326,6 @@ export default async function Dashboard({
                         <div className="font-medium text-slate-800 truncate max-w-[180px]">
                           {a.path.title}
                         </div>
-                        <span className="text-[10px] font-semibold text-slate-500 uppercase tracking-wider">
-                          v{a.path.version}
-                        </span>
                       </td>
 
                       {/* Progress Bar */}
@@ -338,13 +336,7 @@ export default async function Dashboard({
                           </div>
                           <div className="h-1.5 w-full bg-slate-100 rounded-full overflow-hidden">
                             <div
-                              className={`h-full rounded-full transition-all duration-500 ${
-                                m.learning.completionPct >= 80
-                                  ? "bg-emerald-500"
-                                  : m.learning.completionPct >= 40
-                                  ? "bg-blue-500"
-                                  : "bg-amber-500"
-                              }`}
+                              className="h-full rounded-full bg-slate-900 transition-all duration-500"
                               style={{ width: `${m.learning.completionPct}%` }}
                             />
                           </div>
@@ -353,34 +345,24 @@ export default async function Dashboard({
 
                       {/* Tasks Done */}
                       <td className="px-4 py-3 text-xs font-semibold text-slate-700">
-                        <span className="px-2 py-0.5 rounded-md bg-slate-100 border border-slate-200/60">
-                          {m.tasks.done} / {m.tasks.total}
-                        </span>
+                        {m.tasks.done} / {m.tasks.total}
                       </td>
 
                       {/* On-Time Rate */}
                       <td className="px-4 py-3 text-xs">
                         {m.tasks.onTimeRatePct != null ? (
-                          <span
-                            className={`font-semibold px-2 py-0.5 rounded-md ${
-                              m.tasks.onTimeRatePct >= 80
-                                ? "bg-emerald-50 text-emerald-700 border border-emerald-200/50"
-                                : "bg-amber-50 text-amber-700 border border-amber-200/50"
-                            }`}
-                          >
-                            {m.tasks.onTimeRatePct}%
-                          </span>
+                          <span className="font-semibold text-slate-950">{m.tasks.onTimeRatePct}%</span>
                         ) : (
                           <span className="text-slate-400">-</span>
                         )}
                       </td>
 
-                      {/* Avg PR Score */}
+                      {/* Average review rounds on merged PRs */}
                       <td className="px-4 py-3 text-xs">
-                        {m.github.avgPrScore != null ? (
+                        {m.github.avgReviewRoundsToMerge != null ? (
                           <span className="inline-flex items-center gap-1 font-semibold text-slate-800">
                             <GitPullRequest className="size-3 text-slate-400" />
-                            <span>{m.github.avgPrScore} / 100</span>
+                            <span>{m.github.avgReviewRoundsToMerge} {m.github.avgReviewRoundsToMerge === 1 ? "round" : "rounds"}</span>
                           </span>
                         ) : (
                           <span className="text-slate-400">-</span>
@@ -399,25 +381,14 @@ export default async function Dashboard({
                         )}
                       </td>
 
-                      {/* Status & Risk Pill */}
+                      {/* Status: neutral factual notes, no ranking */}
                       <td className="px-4 py-3">
-                        {!hasRisk ? (
-                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200/60">
-                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                            <span>On Track</span>
-                          </span>
+                        {notes.length === 0 ? (
+                          <span className="text-xs text-slate-500">No open items</span>
                         ) : (
-                          <span
-                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-red-50 text-red-700 border border-red-200/60"
-                            title={m.overall.riskFlags.join("\n")}
-                          >
-                            <AlertTriangle className="size-3 text-red-600" />
-                            <span>{m.overall.riskFlags[0]}</span>
-                            {m.overall.riskFlags.length > 1 && (
-                              <span className="text-[10px] opacity-75">
-                                +{m.overall.riskFlags.length - 1}
-                              </span>
-                            )}
+                          <span className="text-xs text-slate-700" title={notes.join("\n")}>
+                            {notes[0]}
+                            {notes.length > 1 && <span className="text-slate-500"> · {notes.length - 1} more</span>}
                           </span>
                         )}
                       </td>
@@ -428,7 +399,7 @@ export default async function Dashboard({
                           href={`/people/${a.id}`}
                           className="inline-flex items-center gap-1 text-xs font-bold text-slate-700 hover:text-black hover:bg-slate-100 px-2.5 py-1.5 rounded-lg border border-slate-200/80 transition-all"
                         >
-                          <span>Dossier</span>
+                          <span>Learner profile</span>
                           <ArrowRight className="size-3" />
                         </Link>
                       </td>

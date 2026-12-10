@@ -43,10 +43,12 @@ const form = (fields: Record<string, string>) => {
   return fd;
 };
 
-// Reads the invite token from the logged email, as the invitee would from their inbox.
-async function inviteTokenFor(email: string) {
-  const mail = await testDb.emailLog.findFirstOrThrow({ where: { to: email }, orderBy: { createdAt: "desc" } });
-  return /\/invite\/([A-Za-z0-9_-]+)/.exec(mail.body)![1];
+// With no email provider configured, assignPath returns the one-time invite link (the email log stores the
+// token redacted), so the test reads the token from that link as the manager would hand it over.
+function inviteTokenFrom(res: Awaited<ReturnType<typeof assignPath>>) {
+  expect(res).toMatchObject({ success: true, emailSent: false });
+  const link = res && "inviteLink" in res ? res.inviteLink : undefined;
+  return /\/invite\/([A-Za-z0-9_-]+)$/.exec(link ?? "")![1];
 }
 
 // acceptInvite ends with redirect(), which Next implements by throwing NEXT_REDIRECT.
@@ -73,12 +75,12 @@ describe("mentor on path invitations", () => {
     const mentor = await a.user("MENTOR");
     const email = newEmail();
     await loginAs(a.owner.id);
-    expect(await assignPath(undefined, form({ pathId: a.path.id, email, startDate: "2027-01-04", mentorId: mentor.id }))).toBeUndefined();
+    const token = inviteTokenFrom(await assignPath(undefined, form({ pathId: a.path.id, email, startDate: "2027-01-04", mentorId: mentor.id })));
 
     const inv = await testDb.invitation.findFirstOrThrow({ where: { email } });
     expect(inv.mentorId).toBe(mentor.id);
 
-    await accept(await inviteTokenFor(email));
+    await accept(token);
     const joiner = await testDb.user.findUniqueOrThrow({ where: { email } });
     const asg = await testDb.assignment.findFirstOrThrow({ where: { userId: joiner.id } });
     expect(asg.mentorId).toBe(mentor.id);
@@ -120,10 +122,10 @@ describe("mentor on path invitations", () => {
     const mentor = await a.user("MENTOR");
     const email = newEmail();
     await loginAs(a.owner.id);
-    await assignPath(undefined, form({ pathId: a.path.id, email, mentorId: mentor.id }));
+    const token = inviteTokenFrom(await assignPath(undefined, form({ pathId: a.path.id, email, mentorId: mentor.id })));
     await testDb.user.update({ where: { id: mentor.id }, data: { status: "DEACTIVATED" } });
 
-    await accept(await inviteTokenFor(email));
+    await accept(token);
     const joiner = await testDb.user.findUniqueOrThrow({ where: { email } });
     expect((await testDb.assignment.findFirstOrThrow({ where: { userId: joiner.id } })).mentorId).toBeNull();
     expect(await testDb.notification.count({ where: { userId: mentor.id } })).toBe(0);

@@ -10,7 +10,9 @@ import { createAssignment } from "@/lib/domain/assign";
 import { orgMentorOrNull } from "@/lib/domain/org-refs";
 import { newToken, sha256 } from "@/lib/crypto";
 import { sendEmail } from "@/lib/mailer";
-import { ALLOWED_EXT, MAX_UPLOAD_BYTES, saveFile } from "@/lib/storage";
+import { appUrl } from "@/lib/config";
+import { MAX_UPLOAD_BYTES, StorageError, deleteFile, saveFile } from "@/lib/storage";
+import { ALLOWED_EXT, detectHandoutType, extOf } from "@/lib/file-types";
 import { sectionNote, suggestPath } from "@/lib/domain/path-suggest";
 import { loadSuggestInput } from "@/lib/domain/path-suggest-data";
 import type { FormState } from "../actions";
@@ -185,16 +187,27 @@ export async function uploadHandout(_: FormState, fd: FormData): Promise<FormSta
   const path = await ownPath(me.orgId, String(fd.get("pathId")));
   const file = fd.get("file");
   if (!(file instanceof File) || file.size === 0) return { error: "Choose a file" };
-  const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
+  const ext = extOf(file.name);
   if (!ALLOWED_EXT.has(ext)) return { error: `Allowed types: ${[...ALLOWED_EXT].join(", ")}` };
   if (file.size > MAX_UPLOAD_BYTES) return { error: "File is larger than 25 MB" };
   const bytes = Buffer.from(await file.arrayBuffer());
+  // the stored type comes from the validated extension + magic bytes, never from the client's file.type
+  const type = detectHandoutType(file.name, bytes);
+  if (!type.ok) return { error: type.error };
   const itemId = String(fd.get("itemId") || "") || null;
   if (itemId && !(await db.pathItem.findFirst({ where: { id: itemId, section: { pathId: path.id } } }))) return { error: "Invalid item" };
+  let storageKey: string;
+  try {
+    storageKey = await saveFile(me.orgId, bytes);
+  } catch (e) {
+    // StorageError messages are user-safe ("File storage is not configured" / "temporarily unavailable")
+    if (e instanceof StorageError) return { error: e.message };
+    throw e;
+  }
   await db.handout.create({
     data: {
-      orgId: me.orgId, pathId: path.id, itemId, filename: file.name, mime: file.type || "application/octet-stream",
-      size: file.size, mustRead: fd.get("mustRead") === "on", storageKey: await saveFile(me.orgId, bytes),
+      orgId: me.orgId, pathId: path.id, itemId, filename: file.name, mime: type.mime,
+      size: file.size, mustRead: fd.get("mustRead") === "on", storageKey,
       // text is indexed for AI chat; PDF/Office text extraction is a known gap
       extractedText: ext === "txt" || ext === "md" ? bytes.toString("utf8").slice(0, 200_000) : "",
     },
@@ -207,6 +220,10 @@ export async function deleteHandout(fd: FormData) {
   const h = await db.handout.findFirst({ where: { id: String(fd.get("id")), orgId: me.orgId } });
   if (h) {
     await db.handout.delete({ where: { id: h.id } });
+    // row first, then the object: a failed object delete leaves an unreachable orphan, never a broken row
+    await deleteFile(h.orgId, h.storageKey).catch((e: unknown) => {
+      console.error(`[storage] could not delete object for handout ${h.id}:`, e instanceof Error ? e.message : "unknown error");
+    });
     revalidatePath(`/paths/${h.pathId}`);
   }
 }
@@ -227,20 +244,31 @@ export async function assignPath(_: FormState, fd: FormData): Promise<FormState>
   const user = await db.user.findFirst({ where: { email, orgId: me.orgId } });
   if (user) {
     await createAssignment({ orgId: me.orgId, userId: user.id, pathId: path.id, startDate, mentorId, assignerName: me.name, message });
-  } else {
-    if (await db.user.findUnique({ where: { email } })) return { error: "That email belongs to another organisation" };
-    const token = newToken();
-    await db.invitation.create({
-      data: {
-        orgId: me.orgId, email, role: "CANDIDATE", invitedBy: me.id, pathId: path.id, startDate, mentorId,
-        tokenHash: sha256(token), expiresAt: new Date(Date.now() + 7 * 86400_000),
-      },
-    });
-    await sendEmail(
-      me.orgId, email, `${me.name} invited you to onboard at ${me.org.name}`,
-      `You have been assigned "${path.title}", starting ${startDate.toDateString()}.\n${message}\n\nSign up: ${process.env.APP_URL}/invite/${token}`,
-    );
+    await audit(me.orgId, me.id, "path.assigned", `${path.id}:${email}`);
+    revalidatePath(`/paths/${path.id}`);
+    return { success: true, message: `Assigned "${path.title}" to ${email}.` };
   }
+  if (await db.user.findUnique({ where: { email } })) return { error: "We could not assign this path to that email address. Use a different address or contact support." };
+  const token = newToken();
+  await db.invitation.create({
+    data: {
+      orgId: me.orgId, email, role: "CANDIDATE", invitedBy: me.id, pathId: path.id, startDate, mentorId,
+      tokenHash: sha256(token), expiresAt: new Date(Date.now() + 7 * 86400_000),
+    },
+  });
+  const link = `${appUrl()}/invite/${token}`;
+  const { sent: emailSent } = await sendEmail(
+    me.orgId, email, `${me.name} invited you to onboard at ${me.org.name}`,
+    `You have been assigned "${path.title}", starting ${startDate.toDateString()}.\n${message}\n\nSign up: ${link}`,
+  );
   await audit(me.orgId, me.id, "path.assigned", `${path.id}:${email}`);
   revalidatePath(`/paths/${path.id}`);
+  if (emailSent) return { success: true, emailSent, message: `Invitation sent to ${email}. The path starts when they accept.` };
+  // Only the token hash is stored, so this response is the one time the manager can see the raw link.
+  return {
+    success: true,
+    emailSent,
+    inviteLink: link,
+    message: `The invitation email was not sent. Copy this link and send it to ${email}. It is shown only once and expires in 7 days.`,
+  };
 }

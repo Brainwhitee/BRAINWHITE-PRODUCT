@@ -1,26 +1,34 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireUser } from "@/lib/auth";
-import { callAi, type ChatMessage, type AiTask } from "@/lib/ai";
+import { z } from "zod";
+import { getUser } from "@/lib/auth";
+import { callAi, isAiConfigured, type ChatMessage } from "@/lib/ai";
+import { readJson, rejectOversizedBody } from "@/lib/public-form";
+import { rateLimitDb } from "@/lib/rate-limit";
+import { logServerError } from "@/lib/safe-error";
 
 // Mermaid diagram types supported
-export type DiagramType =
-  | "flowchart"
-  | "sequence"
-  | "class"
-  | "state"
-  | "er"
-  | "journey"
-  | "gantt"
-  | "pie"
-  | "architecture"
-  | "system";
+const DIAGRAM_TYPES = [
+  "flowchart",
+  "sequence",
+  "class",
+  "state",
+  "er",
+  "journey",
+  "gantt",
+  "pie",
+  "architecture",
+  "system",
+] as const;
+export type DiagramType = (typeof DIAGRAM_TYPES)[number];
 
-export type GenerateDiagramInput = {
-  description: string;
-  type: DiagramType;
-  orgId: string;
-  userId: string;
-};
+// orgId/userId always come from the session, never from the body.
+const diagramSchema = z.object({
+  description: z.string().trim().min(1).max(2000),
+  type: z.enum(DIAGRAM_TYPES).default("flowchart"),
+});
+
+const RATE_LIMIT_PER_USER = 20;
+const RATE_LIMIT_WINDOW_MS = 60 * 60 * 1000;
 
 const DIAGRAM_SYSTEM_PROMPT = `You are an expert diagram designer. Generate Mermaid.js diagram code based on the description and type provided.
 
@@ -51,14 +59,34 @@ Rules:
 Available diagram types: flowchart, sequence, class, state, er, journey, gantt, pie, architecture, system`;
 
 export async function POST(req: NextRequest) {
+  const user = await getUser();
+  if (!user) return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
+
+  const tooLarge = rejectOversizedBody(req);
+  if (tooLarge) return tooLarge;
+
+  const parsedBody = diagramSchema.safeParse(await readJson(req));
+  if (!parsedBody.success) {
+    return NextResponse.json(
+      { error: "Describe the diagram in 1 to 2000 characters and choose a supported type." },
+      { status: 400 }
+    );
+  }
+  const body = parsedBody.data;
+
+  const limit = await rateLimitDb(`diagrams:user:${user.id}`, RATE_LIMIT_PER_USER, RATE_LIMIT_WINDOW_MS);
+  if (!limit.ok) {
+    return NextResponse.json(
+      { error: "Too many diagram requests. Please try again later." },
+      { status: 429, headers: { "Retry-After": String(limit.retryAfterSeconds) } }
+    );
+  }
+
+  if (!isAiConfigured()) {
+    return NextResponse.json({ error: "Diagram generation is not available right now." }, { status: 503 });
+  }
+
   try {
-    const user = await requireUser();
-    const body: GenerateDiagramInput = await req.json();
-
-    if (!body.description) {
-      return NextResponse.json({ error: "Description is required" }, { status: 400 });
-    }
-
     const messages: ChatMessage[] = [
       { role: "system", content: DIAGRAM_SYSTEM_PROMPT },
       {
@@ -77,12 +105,7 @@ export async function POST(req: NextRequest) {
       temperature: 0.3,
     });
 
-    if (!result.text) {
-      return NextResponse.json(
-        { error: "Failed to generate diagram. Please configure GEMINI_API_KEY or GROQ_API_KEY." },
-        { status: 500 }
-      );
-    }
+    if (!result.text) throw new Error("Empty AI response");
 
     let parsed: { title?: string; code?: string; description?: string };
     try {
@@ -106,7 +129,10 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({ diagram });
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : "Failed to generate diagram";
-    return NextResponse.json({ error: msg }, { status: 500 });
+    logServerError("diagrams", err);
+    return NextResponse.json(
+      { error: "The diagram could not be generated. Please try again." },
+      { status: 502 }
+    );
   }
 }

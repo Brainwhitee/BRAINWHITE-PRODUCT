@@ -2,8 +2,11 @@ import { CopyInviteButton } from "@/components/CopyInviteButton";
 import { requirePermission } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { can } from "@/lib/rbac";
+import { roleLabel } from "@/lib/role-label";
 import { Shell } from "@/components/Shell";
-import { ActionForm, inputCls } from "@/components/ActionForm";
+import { ActionForm } from "@/components/ActionForm";
+import { inputCls } from "@/components/form-styles";
+import { ConfirmSubmitButton } from "@/components/ConfirmSubmitButton";
 import { changeRole, deactivateMember, inviteMember, resendInvite, revokeInvite } from "../actions";
 import { Users, UserPlus, Mail, Shield, CheckCircle2, Clock, GitBranch } from "lucide-react";
 
@@ -51,7 +54,7 @@ export default async function Team() {
               required
             />
             <select name="role" className={inputCls + " !w-44"} defaultValue="CANDIDATE">
-              <option value="CANDIDATE">Candidate</option>
+              <option value="CANDIDATE">Learner</option>
               <option value="MENTOR">Mentor</option>
               <option value="MANAGER">Manager</option>
             </select>
@@ -70,7 +73,7 @@ export default async function Team() {
 
         <div className="overflow-x-auto">
           <table className="w-full text-left text-sm">
-            <thead className="bg-slate-50/80 text-[11px] font-bold uppercase tracking-wider text-slate-500 border-b border-slate-100">
+            <thead className="bg-slate-50/80 text-xs font-bold uppercase tracking-wider text-slate-500 border-b border-slate-100">
               <tr>
                 <th className="px-4 py-3.5">Member</th>
                 <th className="px-4 py-3.5">Email</th>
@@ -109,17 +112,17 @@ export default async function Team() {
                           defaultValue={m.role}
                           className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-semibold text-slate-800"
                         >
-                          <option value="MANAGER">MANAGER</option>
-                          <option value="MENTOR">MENTOR</option>
-                          <option value="CANDIDATE">CANDIDATE</option>
+                          <option value="MANAGER">Manager</option>
+                          <option value="MENTOR">Mentor</option>
+                          <option value="CANDIDATE">Learner</option>
                         </select>
                         <button className="text-xs font-bold text-black hover:underline cursor-pointer">
                           Update
                         </button>
                       </form>
                     ) : (
-                      <span className="text-xs text-slate-500 font-medium capitalize">
-                        {m.role.toLowerCase()}
+                      <span className="text-xs text-slate-500 font-medium">
+                        {roleLabel(m.role)}
                       </span>
                     )}
                   </td>
@@ -142,13 +145,19 @@ export default async function Team() {
                     {can(me.role, "members:deactivate") && m.role !== "OWNER" && m.id !== me.id && (
                       <form action={deactivateMember}>
                         <input type="hidden" name="id" value={m.id} />
-                        <button
-                          className={`text-xs font-semibold hover:underline cursor-pointer ${
-                            m.status === "ACTIVE" ? "text-red-600" : "text-emerald-700"
-                          }`}
-                        >
-                          {m.status === "ACTIVE" ? "Deactivate" : "Reactivate"}
-                        </button>
+{m.status === "ACTIVE" ? (
+                          <ConfirmSubmitButton
+                            prompt={`Deactivate ${m.name}? They can no longer sign in.`}
+                            confirmLabel="Deactivate"
+                            className="text-xs font-semibold hover:underline cursor-pointer text-red-600"
+                          >
+                            Deactivate
+                          </ConfirmSubmitButton>
+                        ) : (
+                          <button className="text-xs font-semibold hover:underline cursor-pointer text-slate-950">
+                            Reactivate
+                          </button>
+                        )}
                       </form>
                     )}
                   </td>
@@ -170,7 +179,7 @@ export default async function Team() {
 
         <div className="overflow-x-auto">
           <table className="w-full text-left text-sm">
-            <thead className="bg-slate-50/80 text-[11px] font-bold uppercase tracking-wider text-slate-500 border-b border-slate-100">
+            <thead className="bg-slate-50/80 text-xs font-bold uppercase tracking-wider text-slate-500 border-b border-slate-100">
               <tr>
                 <th className="px-4 py-3.5">Email</th>
                 <th className="px-4 py-3.5">Assigned Role</th>
@@ -192,8 +201,8 @@ export default async function Team() {
                     <tr key={i.id} className="hover:bg-slate-50/60 transition-colors">
                       <td className="px-4 py-3 font-mono text-xs text-slate-800">{i.email}</td>
                       <td className="px-4 py-3">
-                        <span className="text-xs text-slate-500 font-medium capitalize">
-                          {i.role.toLowerCase()}
+                        <span className="text-xs text-slate-500 font-medium">
+                          {roleLabel(i.role)}
                         </span>
                       </td>
                       <td className="px-4 py-3">
@@ -203,7 +212,7 @@ export default async function Team() {
                       </td>
                       <td className="px-4 py-3 text-right">
                         <div className="flex items-center justify-end gap-2 text-xs">
-                          {s === "PENDING" && <CopyInviteButton tokenHash={i.tokenHash} />}
+                          {canInvite && s === "PENDING" && <CopyInviteButton invitationId={i.id} />}
                           {canInvite && s !== "ACCEPTED" && (
                             <form action={resendInvite}>
                               <input type="hidden" name="id" value={i.id} />

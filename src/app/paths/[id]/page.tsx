@@ -4,7 +4,8 @@ import { requirePermission } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { can } from "@/lib/rbac";
 import { Shell } from "@/components/Shell";
-import { ActionForm, inputCls, btnCls } from "@/components/ActionForm";
+import { ActionForm } from "@/components/ActionForm";
+import { inputCls, btnCls } from "@/components/form-styles";
 import {
   addChunkItem, addContentItem, addModuleItems, addSection, assignPath, deleteHandout, deleteSection,
   moveItem, removeItem, setPublished, updateItem, uploadHandout,
@@ -49,7 +50,7 @@ export default async function PathBuilder({
         <div>
           <h1 className="text-xl font-semibold">{path.title}</h1>
           <p className="text-sm text-slate-500">
-            {path.status.toLowerCase()} · v{path.version} · ~{totalMin.reduce((n, c) => n + c.estMinutes, 0)} min of code reading ·{" "}
+            {path.status.toLowerCase()} · ~{totalMin.reduce((n, c) => n + c.estMinutes, 0)} min of code reading ·{" "}
             <Link className="underline" href={`/tasks?path=${path.id}`}>Tasks</Link>
           </p>
         </div>
@@ -76,7 +77,7 @@ export default async function PathBuilder({
               {r.modules.map((m) => (
                 <details key={m.id} className="my-1 rounded border bg-white p-2 text-sm">
                   <summary className="cursor-pointer">
-                    {m.name} <span className="text-xs text-slate-500">({m.chunks.length} chunks)</span>
+                    {m.name} <span className="text-xs text-slate-500">({m.chunks.length} sections)</span>
                   </summary>
                   {manage && activeSection && (
                     <form action={addModuleItems} className="my-1">
@@ -90,7 +91,7 @@ export default async function PathBuilder({
                     {m.chunks.map((c) => (
                       <li key={c.id} className="flex items-start justify-between gap-2 py-1">
                         <div>
-                          <div>{c.title} {chunkIds.has(c.id) && <span className="text-xs text-green-700">✓ in path</span>}</div>
+                          <div>{c.title} {chunkIds.has(c.id) && <span className="text-xs text-slate-500">· in path</span>}</div>
                           <div className="text-xs text-slate-500">{c.filePath}:{c.startLine}-{c.endLine} · ~{c.estMinutes}m · {c.difficulty.toLowerCase()}</div>
                         </div>
                         {manage && activeSection && (
@@ -131,14 +132,14 @@ export default async function PathBuilder({
                 {s.items.map((i) => (
                   <li key={i.id} className="rounded border p-2">
                     <div className="flex items-center justify-between">
-                      <span>{i.type === "CHUNK" ? "💻" : "📄"} {i.title}</span>
+                      <span><span className="text-xs text-slate-500">{i.type === "CHUNK" ? "Code" : "Content"}</span> {i.title}</span>
                       {manage && (
                         <span className="flex gap-2">
                           {["up", "down"].map((d) => (
                             <form key={d} action={moveItem}>
                               <input type="hidden" name="id" value={i.id} />
                               <input type="hidden" name="dir" value={d} />
-                              <button className={mini}>{d === "up" ? "↑" : "↓"}</button>
+                              <button className={mini} aria-label={d === "up" ? "Move up" : "Move down"}>{d === "up" ? "↑" : "↓"}</button>
                             </form>
                           ))}
                           <form action={removeItem}>
@@ -158,7 +159,7 @@ export default async function PathBuilder({
                     )}
                     {i.handouts.map((h) => (
                       <div key={h.id} className="mt-1 text-xs">
-                        📎 <a className="underline" href={`/api/handouts/${h.id}`} target="_blank">{h.filename}</a>
+                        <span className="text-slate-500">Handout:</span> <a className="underline" href={`/api/handouts/${h.id}`} target="_blank">{h.filename}</a>
                         {h.mustRead && " (must read)"}
                         {manage && (
                           <form action={deleteHandout} className="ml-2 inline">
@@ -170,7 +171,7 @@ export default async function PathBuilder({
                     ))}
                   </li>
                 ))}
-                {s.items.length === 0 && <li className="text-xs text-slate-500">Empty. Add chunks from the left.</li>}
+                {s.items.length === 0 && <li className="text-xs text-slate-500">Empty. Add sections from the left.</li>}
               </ol>
             </div>
           ))}
@@ -214,7 +215,7 @@ export default async function PathBuilder({
               <h3 className="font-medium">Path-level resources</h3>
               {orphan.map((h) => (
                 <div key={h.id} className="text-xs">
-                  📎 <a className="underline" href={`/api/handouts/${h.id}`} target="_blank">{h.filename}</a>
+                  <span className="text-slate-500">Handout:</span> <a className="underline" href={`/api/handouts/${h.id}`} target="_blank">{h.filename}</a>
                   {h.mustRead && " (must read)"}
                 </div>
               ))}
@@ -224,7 +225,7 @@ export default async function PathBuilder({
           {manage && (
             <section className="mt-6 rounded-lg border bg-white p-4 text-sm">
               <h2 className="mb-2 font-medium">Assign</h2>
-              <ActionForm action={assignPath} submit="Assign and email" className="space-y-2">
+              <ActionForm action={assignPath} submit="Assign" className="space-y-2">
                 <input type="hidden" name="pathId" value={path.id} />
                 <input name="email" type="email" placeholder="candidate@email.com (invited if new)" className={inputCls} required />
                 <div className="flex gap-2">

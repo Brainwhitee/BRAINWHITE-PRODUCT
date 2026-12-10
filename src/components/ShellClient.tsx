@@ -7,27 +7,23 @@ import { can, type Permission } from "@/lib/rbac";
 import { SidebarNav, MobileNavToggle, type NavItemConfig } from "./SidebarNav";
 import { LogOut, Mail, Loader2, X } from "lucide-react";
 import { ThemeToggle } from "./app-fx";
+import type { ShellUser } from "./shell-user";
+import { verificationBannerCopy } from "@/lib/verification-banner";
 
-export interface ShellUser {
-  id?: string;
-  name: string;
-  role: string;
-  email?: string;
-  emailVerifiedAt?: string | Date | null;
-  githubUsername?: string | null;
-  org: { name: string; slug?: string };
-}
+export type { ShellUser };
 
 export function ShellClient({
   user,
   children,
   wide,
   theme,
+  emailConfigured,
 }: {
   user: ShellUser;
   children: React.ReactNode;
   wide?: boolean;
   theme: "dark" | "light";
+  emailConfigured: boolean;
 }) {
   const staff = user.role !== "CANDIDATE";
 
@@ -35,10 +31,16 @@ export function ShellClient({
   const navItems: NavItemConfig[] = staff
     ? [
         { label: "Dashboard", href: "/dashboard", iconName: "LayoutDashboard" },
+        ...(can(user.role, "members:view")
+          ? [{ label: "Inbox", href: "/inbox", iconName: "Inbox" as const }]
+          : []),
         ...(can(user.role, "paths:manage") || can(user.role, "members:view")
           ? [{ label: "Learning Paths", href: "/paths", iconName: "GraduationCap" as const }]
           : []),
         { label: "Tasks", href: "/tasks", iconName: "CheckSquare" },
+        ...(can(user.role, "members:view")
+          ? [{ label: "Review Queue", href: "/review", iconName: "GitBranch" as const }]
+          : []),
         ...(can(user.role, "codebase:view")
           ? [{ label: "Codebase", href: "/projects", iconName: "FolderGit2" as const }]
           : []),
@@ -51,6 +53,7 @@ export function ShellClient({
         { label: "Slide Decks", href: "/slides", iconName: "Presentation" },
       ]
     : [
+        { label: "Next Step", href: "/learn/next", iconName: "Home" },
         { label: "My Learning", href: "/learn", iconName: "BookOpen" },
         { label: "Code Map", href: "/learn/map", iconName: "Network" },
         { label: "My Tasks", href: "/tasks", iconName: "CheckSquare" },
@@ -68,7 +71,8 @@ export function ShellClient({
 
 
   // Email verification banner for unverified users
-  const isVerified = user.emailVerifiedAt !== undefined && user.emailVerifiedAt !== null;
+  const isVerified = user.emailVerified;
+  const bannerCopy = verificationBannerCopy({ email: user.email, emailConfigured });
   const [verifiedLocally, setVerifiedLocally] = useState(false);
   const [dismissed, setDismissed] = useState(false);
   const [resending, setResending] = useState(false);
@@ -92,38 +96,38 @@ export function ShellClient({
   const VerificationBanner = () => {
     if (isVerified || verifiedLocally || dismissed) return null;
     return (
-      <div className="mb-5 p-4 rounded-2xl border border-amber-200/80 bg-amber-50/90 text-amber-900 shadow-2xs">
+      <div className="mb-5 p-4 rounded-2xl border border-slate-200/80 bg-white text-slate-950 shadow-2xs">
         <div className="flex items-start gap-3">
-          <Mail className="w-5 h-5 mt-0.5 shrink-0 text-amber-700" />
+          <Mail className="w-5 h-5 mt-0.5 shrink-0 text-slate-500" />
           <div className="flex-1 min-w-0">
-            <p className="font-bold text-sm text-amber-950">Verify your email address</p>
-            <p className="text-xs text-amber-800 mt-0.5">
-              We sent a verification link to <strong className="font-semibold">{user.email}</strong>. Check your inbox and spam folder to confirm your address.
-            </p>
+            <p className="font-bold text-sm text-slate-950">{bannerCopy.title}</p>
+            <p className="text-xs text-slate-500 mt-0.5">{bannerCopy.body}</p>
             <div className="flex flex-wrap items-center gap-3 mt-2.5">
-              <button
-                onClick={handleResendVerification}
-                disabled={resending}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-amber-900 text-white hover:bg-black transition-all cursor-pointer shadow-xs disabled:opacity-50"
-              >
-                {resending ? (
-                  <>
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    Sending…
-                  </>
-                ) : (
-                  <>
-                    <Mail className="w-3.5 h-3.5" />
-                    Resend verification email
-                  </>
-                )}
-              </button>
-              {resendMessage && <span className="text-xs font-medium text-amber-800">{resendMessage}</span>}
+              {bannerCopy.canResend && (
+                <button
+                  onClick={handleResendVerification}
+                  disabled={resending}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-950 text-white hover:bg-black transition-all cursor-pointer shadow-xs disabled:opacity-50"
+                >
+                  {resending ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      Sending…
+                    </>
+                  ) : (
+                    <>
+                      <Mail className="w-3.5 h-3.5" />
+                      Resend verification email
+                    </>
+                  )}
+                </button>
+              )}
+              {resendMessage && <span role="status" className="text-xs font-medium text-slate-500">{resendMessage}</span>}
             </div>
           </div>
           <button
             onClick={() => setDismissed(true)}
-            className="shrink-0 text-amber-600 hover:text-amber-950 transition-colors cursor-pointer"
+            className="shrink-0 text-slate-500 hover:text-slate-950 transition-colors cursor-pointer"
             aria-label="Dismiss"
           >
             <X className="w-4 h-4" />
@@ -150,7 +154,7 @@ export function ShellClient({
             <div className="text-black font-black text-xl tracking-tight leading-tight">
               BrainWhite
             </div>
-            <div className="text-[11px] font-medium text-slate-500 uppercase tracking-wider">
+            <div className="text-xs font-medium text-slate-500">
               {user.org.name}
             </div>
           </div>
@@ -173,11 +177,6 @@ export function ShellClient({
                 {getInitials(user.name)}
               </div>
             )}
-            {/* Online status indicator */}
-            <span
-              className="absolute bottom-0 right-0 w-3 h-3 bg-emerald-500 border-2 border-white rounded-full ring-1 ring-emerald-600/20"
-              title="Online"
-            />
           </div>
 
           {/* User Name & Details */}
@@ -191,11 +190,11 @@ export function ShellClient({
               </span>
             </div>
             {user.githubUsername ? (
-              <div className="text-[11px] text-slate-500 truncate mt-0.5">
+              <div className="text-xs text-slate-500 truncate mt-0.5">
                 @{user.githubUsername}
               </div>
             ) : user.email ? (
-              <div className="text-[11px] text-slate-500 truncate mt-0.5">
+              <div className="text-xs text-slate-500 truncate mt-0.5">
                 {user.email}
               </div>
             ) : null}
@@ -256,7 +255,7 @@ export function ShellClient({
           <div className="flex items-center gap-2">
             <a
               href="/api/auth/logout"
-              className="md:hidden inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold text-slate-700 hover:text-red-700 bg-slate-100 hover:bg-red-50 border border-slate-200 transition-colors"
+              className="md:hidden inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold text-slate-700 hover:text-red-700 bg-slate-100 hover:bg-red-50 border border-slate-200 transition-colors"
               title="Sign Out"
             >
               <LogOut className="w-3 h-3 text-slate-500" />

@@ -35,7 +35,7 @@ export default async function Audit() {
 
         <div className="overflow-x-auto">
           <table className="w-full text-left text-sm">
-            <thead className="bg-slate-50/80 text-[11px] font-bold uppercase tracking-wider text-slate-500 border-b border-slate-100">
+            <thead className="bg-slate-50/80 text-xs font-bold uppercase tracking-wider text-slate-500 border-b border-slate-100">
               <tr>
                 <th className="px-4 py-3.5">Timestamp</th>
                 <th className="px-4 py-3.5">Action Event</th>
@@ -69,7 +69,7 @@ export default async function Audit() {
                     </td>
                     <td className="px-4 py-3 text-right text-xs text-slate-500 font-mono">
                       {l.actorId ? (
-                        <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 text-[11px]">
+                        <span className="text-slate-700">
                           {l.actorId.slice(0, 8)}…
                         </span>
                       ) : (
