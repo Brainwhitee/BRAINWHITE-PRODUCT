@@ -498,6 +498,18 @@ model GithubEvent {
   @@index([orgId, userId])
 }
 
+// One row per GitHub webhook delivery (x-github-delivery GUID) the receiver has accepted.
+// GitHub redelivers on timeouts and on manual "Redeliver"; the primary key makes the claim atomic so a
+// repeated delivery is acknowledged without re-running task status changes and notifications.
+// Not org-scoped: a delivery is claimed before it is matched to any organisation and holds no customer data.
+model WebhookDelivery {
+  id         String   @id // GitHub's x-github-delivery GUID
+  event      String
+  receivedAt DateTime @default(now())
+
+  @@index([receivedAt])
+}
+
 model PullRequest {
   id               String   @id @default(cuid())
   orgId            String

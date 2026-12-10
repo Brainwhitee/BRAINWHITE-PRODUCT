@@ -5,6 +5,22 @@ import { decrypt } from "@/lib/crypto";
 import { processGithubEvent } from "@/lib/domain/github";
 import { syncAuto } from "@/lib/analyser/incremental";
 import { changeFromPush } from "@/lib/analyser/sync-plan";
+import { z } from "zod";
+
+type Payload = Parameters<typeof processGithubEvent>[2];
+
+// GitHub sends a GUID; the bound keeps an arbitrary header value out of the primary key column.
+const DeliveryId = z.string().trim().min(1).max(100).regex(/^[A-Za-z0-9-]+$/);
+
+// Signed but malformed bodies (or non-object JSON such as `null`) are rejected instead of crashing the handler.
+function parsePayload(raw: string): Payload | null {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return parsed !== null && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Payload) : null;
+  } catch {
+    return null;
+  }
+}
 
 function signatureMatches(raw: string, sig: string, secret: string): boolean {
   const expected = "sha256=" + createHmac("sha256", secret).update(raw).digest("hex");
@@ -46,11 +62,9 @@ export async function POST(req: NextRequest) {
   // Without a configured secret (dev/test only) deliveries are treated as app-signed; installation binding still applies.
   const appSigned = secret ? signatureMatches(raw, sig, secret) : true;
 
-  let payload: Parameters<typeof processGithubEvent>[2];
-  try {
-    payload = JSON.parse(raw);
-  } catch {
-    return NextResponse.json({ error: appSigned ? "invalid JSON" : "bad signature" }, { status: appSigned ? 400 : 401 });
+  const payload = parsePayload(raw);
+  if (!payload) {
+    return NextResponse.json({ error: appSigned ? "invalid JSON payload" : "bad signature" }, { status: appSigned ? 400 : 401 });
   }
   const event = req.headers.get("x-github-event") ?? "";
   const full = payload.repository?.full_name;
@@ -77,8 +91,32 @@ export async function POST(req: NextRequest) {
   const repos = candidates.filter((r) => boundOrgIds.has(r.orgId));
   if (repos.length === 0) return NextResponse.json({ ok: true, results: [], note: "no org bound to this delivery" });
 
+  // GitHub redelivers (timeouts, manual "Redeliver"). Claim the delivery id atomically once the delivery is
+  // authenticated and bound to an org, and before any side effect, so a repeat is acknowledged with 200 and never
+  // re-runs task status changes, notifications or push syncs. Unverified senders never reach this point.
+  const deliveryHeader = req.headers.get("x-github-delivery");
+  const delivery = deliveryHeader === null ? null : DeliveryId.safeParse(deliveryHeader);
+  if (delivery && !delivery.success) return NextResponse.json({ error: "invalid delivery id" }, { status: 400 });
+  const deliveryId = delivery?.data ?? null;
+  if (deliveryId) {
+    const claimed = await db.$executeRaw`INSERT INTO "WebhookDelivery" ("id", "event") VALUES (${deliveryId}, ${event}) ON CONFLICT ("id") DO NOTHING`;
+    if (claimed === 0) return NextResponse.json({ ok: true, duplicate: true });
+  } else {
+    console.warn(`[webhook] ${event || "unknown"} event without x-github-delivery header; processing without dedupe`);
+  }
+
   const results: string[] = [];
-  for (const r of repos) results.push(await processGithubEvent(r.orgId, event, payload));
+  try {
+    for (const r of repos) results.push(await processGithubEvent(r.orgId, event, payload));
+  } catch (e) {
+    // Release the claim so GitHub's redelivery of this event is processed instead of being dropped as a duplicate.
+    if (deliveryId) {
+      await db.$executeRaw`DELETE FROM "WebhookDelivery" WHERE "id" = ${deliveryId}`
+        .catch((err: unknown) => console.error("[webhook] could not release delivery claim", deliveryId, err instanceof Error ? err.message : "unknown error"));
+    }
+    console.error("[webhook] processing failed", event, deliveryId ?? "", e instanceof Error ? e.message : "unknown error");
+    return NextResponse.json({ error: "processing failed" }, { status: 500 });
+  }
 
   // A push to the branch a repository tracks keeps its knowledge graph fresh: incremental when safe, full sync otherwise.
   // Runs in the background so GitHub gets its response quickly; progress shows up as a SyncRun on the repo page.
