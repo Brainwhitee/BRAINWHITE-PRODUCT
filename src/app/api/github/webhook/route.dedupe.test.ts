@@ -10,6 +10,8 @@ const SECRET = "test-webhook-secret";
 const run = Math.random().toString(36).slice(2, 10);
 const location = `dedupe/${run}`;
 const login = `cand-${run}`;
+// App deliveries only reach orgs bound to the payload's installation (tenant binding), so every org made here is bound to it.
+const installationId = 700000000 + Math.floor(Math.random() * 1e8);
 const orgIds: string[] = [];
 const deliveryIds: string[] = [];
 let prevSecret: string | undefined;
@@ -36,7 +38,7 @@ afterEach(async () => {
 
 // An org with a candidate linked to `login`, a GitHub repo at `location` and one NOT_STARTED task.
 async function makeOrg(tag: string) {
-  const org = await testDb.organisation.create({ data: { name: `Org ${tag}`, slug: `whd-${run}-${tag}` } });
+  const org = await testDb.organisation.create({ data: { name: `Org ${tag}`, slug: `whd-${run}-${tag}`, githubInstallationId: String(installationId) } });
   orgIds.push(org.id);
   const owner = await testDb.user.create({ data: { orgId: org.id, name: "owner", email: `owner-${tag}-${run}@example.test`, role: "OWNER" } });
   const cand = await testDb.user.create({ data: { orgId: org.id, name: "cand", email: `cand-${tag}-${run}@example.test`, role: "CANDIDATE", githubUsername: login } });
@@ -50,7 +52,7 @@ async function makeOrg(tag: string) {
 }
 
 const pushBody = () => JSON.stringify({
-  ref: "refs/heads/feature", repository: { full_name: location }, pusher: { name: login }, commits: [{ id: "c1", message: "start work" }],
+  ref: "refs/heads/feature", repository: { full_name: location }, installation: { id: installationId }, pusher: { name: login }, commits: [{ id: "c1", message: "start work" }],
 });
 
 function send(body: string, opts: { delivery?: string | null; event?: string; signature?: string } = {}) {
@@ -140,12 +142,23 @@ describe("POST /api/github/webhook delivery dedupe", () => {
     expect(await testDb.githubEvent.count({ where: { orgId: a.org.id } })).toBe(0);
   });
 
+  it("does not claim a delivery that tenant binding routes to no org", async () => {
+    const a = await makeOrg("a");
+    const id = newDelivery();
+    const unbound = JSON.stringify({ ...JSON.parse(pushBody()), installation: { id: installationId + 1 } });
+    const res = await send(unbound, { delivery: id });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ ok: true, results: [], note: "no org bound to this delivery" });
+    expect(await claimed(id)).toBe(0);
+    expect(await testDb.githubEvent.count({ where: { orgId: a.org.id } })).toBe(0);
+  });
+
   it("releases the claim when processing fails so GitHub's redelivery is processed", async () => {
     await makeOrg("a");
     vi.spyOn(console, "error").mockImplementation(() => {});
     const id = newDelivery();
     // A PR number that is not an integer makes the real PullRequest lookup throw inside processGithubEvent.
-    const bad = JSON.stringify({ action: "opened", repository: { full_name: location }, pull_request: { number: "x", user: { login }, title: "t" } });
+    const bad = JSON.stringify({ action: "opened", repository: { full_name: location }, installation: { id: installationId }, pull_request: { number: "x", user: { login }, title: "t" } });
     const res = await send(bad, { delivery: id, event: "pull_request" });
     expect(res.status).toBe(500);
     expect(await res.json()).toEqual({ error: "processing failed" });

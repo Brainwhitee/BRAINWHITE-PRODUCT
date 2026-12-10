@@ -4,7 +4,10 @@ import { requireUser } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { can } from "@/lib/rbac";
 import { Shell } from "@/components/Shell";
-import { overridePrScore, reviewTask, setBlocked, simulateEvent } from "../actions";
+import { ActionForm } from "@/components/ActionForm";
+import { inputCls } from "@/components/form-styles";
+import { githubRepoPath, suggestedBranch } from "@/lib/domain/pr-link";
+import { linkMyPullRequest, overridePrScore, reviewTask, setBlocked, simulateEvent } from "../actions";
 
 const SIM = [
   ["push", "Push first commit"], ["open", "Open PR"], ["ci_fail", "CI fails"], ["ci_pass", "CI passes"],
@@ -20,7 +23,12 @@ export default async function TaskDetail({ params }: { params: Promise<{ id: str
     include: { task: true, prs: true, assignment: true },
   });
   if (!ta) notFound();
-  const person = await db.user.findUnique({ where: { id: ta.assignment.userId } });
+  const person = isCand ? null : await db.user.findFirst({ where: { id: ta.assignment.userId, orgId: me.orgId } });
+  const repo = ta.task.repoId ? await db.repository.findFirst({ where: { id: ta.task.repoId, orgId: me.orgId } }) : null;
+  const repoPath = githubRepoPath(repo);
+  const branch = suggestedBranch(ta.task);
+  const compareUrl = repo && repoPath ? `https://github.com/${repoPath}/compare/${encodeURIComponent(repo.branch)}...${encodeURIComponent(branch)}?expand=1` : null;
+  const issueUrl = ta.task.issueNumber && ta.task.issueUrl ? ta.task.issueUrl : null;
   const acceptance: string[] = JSON.parse(ta.task.acceptance);
   const history: { status: string; why: string; at: string }[] = JSON.parse(ta.history);
   const days = Math.ceil((ta.dueAt.getTime() - Date.now()) / 86400_000);
@@ -30,12 +38,12 @@ export default async function TaskDetail({ params }: { params: Promise<{ id: str
 
   return (
     <Shell user={me}>
-      <p className="text-xs text-slate-500"><Link className="underline" href="/tasks">Tasks</Link> › {person?.name}</p>
+      <p className="text-xs text-slate-500"><Link className="underline" href="/tasks">Tasks</Link>{person && <> › {person.name}</>}</p>
       <h1 className="text-xl font-semibold">{ta.task.title}</h1>
       <p className="mb-4 text-sm text-slate-600">
         <b>{ta.status.toLowerCase().replace(/_/g, " ")}</b> · due {ta.dueAt.toDateString()}{" "}
         {ta.status !== "DONE" ? `(${days >= 0 ? `${days}d left` : `${-days}d overdue`})` : ta.onTime ? "(on time)" : "(late)"}
-        {ta.task.issueNumber && <> · issue {ta.task.issueUrl ? <a className="underline" href={ta.task.issueUrl} target="_blank">#{ta.task.issueNumber}</a> : `#${ta.task.issueNumber}`}</>}
+{issueUrl && <> · issue <a className="underline" href={issueUrl} target="_blank" rel="noopener noreferrer">#{ta.task.issueNumber}</a></>}
       </p>
       {ta.task.description && <p className="mb-4 whitespace-pre-wrap text-sm">{ta.task.description}</p>}
       {acceptance.length > 0 && (
@@ -46,15 +54,35 @@ export default async function TaskDetail({ params }: { params: Promise<{ id: str
       )}
 
       <section className="mb-4 text-sm">
+        <h2 className="mb-1 font-medium">Repository</h2>
+        {repoPath ? (
+          <div className="space-y-1">
+            <p><a className="underline" href={`https://github.com/${repoPath}`} target="_blank" rel="noopener noreferrer">github.com/{repoPath}</a></p>
+            {isCand && ta.status !== "DONE" && compareUrl && (
+              <>
+                <p className="text-slate-600">Suggested branch: <code className="rounded bg-slate-100 px-1">{branch}</code></p>
+                <p className="text-slate-600">
+                  Push your branch, then{" "}
+                  <a className="underline" href={compareUrl} target="_blank" rel="noopener noreferrer">open a pull request</a>.
+                </p>
+              </>
+            )}
+          </div>
+        ) : (
+          <p className="text-slate-500">No GitHub repository is linked to this task. Ask your manager which repository to use.</p>
+        )}
+      </section>
+
+      <section className="mb-4 text-sm">
         <h2 className="mb-1 font-medium">Pull requests</h2>
-        {ta.prs.length === 0 && <p className="text-slate-500">No PR linked yet. Reference the issue with &quot;Closes #{ta.task.issueNumber}&quot; in your PR.</p>}
+{ta.prs.length === 0 && <p className="text-slate-500">No PR linked yet. {issueUrl ? <>Reference the issue with &quot;Closes #{ta.task.issueNumber}&quot; in your PR.</> : "No GitHub issue is linked to this task. Ask your manager to link one."}</p>}
         {ta.prs.map((pr) => {
           const parts = JSON.parse(pr.qualityBreakdown) as Record<string, number>;
           const fb = pr.feedback ? (JSON.parse(pr.feedback) as { strengths: string[]; improve: string[] }) : null;
           return (
             <div key={pr.id} className="mb-2 rounded border bg-white p-3">
               <div className="flex items-center justify-between">
-                <span className="font-medium">#{pr.number} {pr.title} <span className="text-xs text-slate-500">({pr.state})</span></span>
+                <span className="font-medium"><a className="underline" href={`https://github.com/${pr.repoFullName}/pull/${pr.number}`} target="_blank" rel="noopener noreferrer">#{pr.number}</a> {pr.title} <span className="text-xs text-slate-500">({pr.state})</span></span>
                 <span className="text-lg font-semibold">{pr.scoreOverride ?? pr.qualityScore ?? "-"}<span className="text-xs text-slate-500">/100{pr.scoreOverride != null && " (overridden)"}</span></span>
               </div>
               <div className="text-xs text-slate-500">
@@ -77,29 +105,35 @@ export default async function TaskDetail({ params }: { params: Promise<{ id: str
             </div>
           );
         })}
+        {isCand && ta.status !== "DONE" && repoPath && (
+          <ActionForm action={linkMyPullRequest} submit="Link my pull request" className="mt-2 flex flex-col gap-2 sm:flex-row sm:items-start">
+            <input type="hidden" name="id" value={ta.id} />
+            <input name="url" type="url" required maxLength={300} placeholder={`https://github.com/${repoPath}/pull/123`} aria-label="Pull request URL" className={inputCls} />
+          </ActionForm>
+        )}
       </section>
 
       {isCand && ta.status !== "DONE" && (
-        <form action={setBlocked} className="mb-4 flex gap-2 text-sm">
+        <ActionForm action={setBlocked} className="mb-4 flex flex-wrap gap-2 text-sm">
           <input type="hidden" name="id" value={ta.id} />
           {ta.status === "BLOCKED" ? (
             <button className="rounded border px-3 py-1">Unblock ({ta.blockedReason})</button>
           ) : (
             <>
-              <input name="reason" placeholder="What are you blocked on?" className="flex-1 rounded border px-2 py-1" />
+              <input name="reason" aria-label="What are you blocked on?" placeholder="What are you blocked on?" className="flex-1 rounded border px-2 py-1" />
               <button className="rounded border px-3 py-1">Flag as blocked / request help</button>
             </>
           )}
-        </form>
+        </ActionForm>
       )}
 
       {canReview && (
-        <form action={reviewTask} className="mb-4 flex gap-2 text-sm">
+        <ActionForm action={reviewTask} className="mb-4 flex flex-wrap gap-2 text-sm">
           <input type="hidden" name="id" value={ta.id} />
-          <input name="comment" placeholder="Review comment" className="flex-1 rounded border px-2 py-1" />
+          <input name="comment" aria-label="Review comment" placeholder="Review comment" className="flex-1 rounded border px-2 py-1" />
           <button name="verdict" value="approve" className="rounded bg-green-600 px-3 py-1 text-white">Approve</button>
           <button name="verdict" value="changes" className="rounded bg-amber-600 px-3 py-1 text-white">Request changes</button>
-        </form>
+        </ActionForm>
       )}
 
       {simulator && (

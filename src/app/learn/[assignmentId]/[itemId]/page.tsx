@@ -2,7 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { requireUser } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { can } from "@/lib/rbac";
+import { lessonAccess } from "@/lib/domain/lesson-access";
 import { Shell } from "@/components/Shell";
 import { Workspace, type WorkspaceProps } from "@/components/Workspace";
 import { markComplete } from "../../actions";
@@ -10,13 +10,14 @@ import { markComplete } from "../../actions";
 export default async function WorkspacePage({ params }: { params: Promise<{ assignmentId: string; itemId: string }> }) {
   const me = await requireUser();
   const { assignmentId, itemId } = await params;
-  const isStaff = can(me.role, "paths:manage");
+  const access = await lessonAccess(db, me, assignmentId);
+  if (access === "not_found") notFound();
   const a = await db.assignment.findFirst({
-    where: { id: assignmentId, orgId: me.orgId, ...(isStaff ? {} : { userId: me.id }) },
+    where: { id: assignmentId, orgId: me.orgId },
     include: { path: { include: { sections: { orderBy: { order: "asc" }, include: { items: { orderBy: { order: "asc" } } } } } } },
   });
   if (!a) notFound();
-  const preview = a.userId !== me.id; // staff can preview a candidate's view without emitting progress
+  const preview = access === "preview"; // path managers and the assigned mentor view read-only, no progress emitted
   const flat = a.path.sections.flatMap((s) => s.items.map((i) => ({ ...i, section: s.title })));
   const idx = flat.findIndex((i) => i.id === itemId);
   if (idx < 0) notFound();
@@ -69,13 +70,13 @@ export default async function WorkspacePage({ params }: { params: Promise<{ assi
 
   return (
     <Shell user={me} wide>
-      <div className="mb-2 flex items-center justify-between text-sm">
-        <div className="text-slate-600">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-sm">
+        <div className="min-w-0 break-words text-slate-600">
           <Link className="underline" href={`/learn/${a.id}`}>{a.path.title}</Link> › {item.section} › <b>{item.title}</b>
           {chunk && <span className="ml-2 text-xs text-slate-500">~{chunk.estMinutes} min</span>}
-          {preview && <span className="ml-2 rounded bg-amber-100 px-1.5 text-xs text-amber-800">preview (no progress recorded)</span>}
+          {preview && <span className="ml-2 text-xs text-slate-500">Preview, no progress recorded</span>}
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           {prev && <Link className="underline" href={`/learn/${a.id}/${prev.id}`}>← Prev</Link>}
           {next && <Link className="underline" href={`/learn/${a.id}/${next.id}`}>Next →</Link>}
           {!preview && (
