@@ -52,6 +52,7 @@ model User {
   slideDecks       SlideDeck[]
   authTokens       AuthToken[]
   oauthAccounts    OAuthAccount[]
+  mentorOfInvites  Invitation[]
 
   @@index([orgId])
 }
@@ -119,9 +120,13 @@ model Invitation {
   invitedBy String
   pathId    String?
   startDate DateTime?
+  // Mentor chosen when a path is assigned by email; copied onto the Assignment on accept.
+  mentorId  String?
+  mentor    User?    @relation(fields: [mentorId], references: [id], onDelete: SetNull)
   createdAt DateTime @default(now())
 
   @@index([orgId])
+  @@index([mentorId])
 }
 
 model Notification {
