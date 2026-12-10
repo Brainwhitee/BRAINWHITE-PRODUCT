@@ -3,7 +3,11 @@ import { requirePermission } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { can } from "@/lib/rbac";
 import { Shell } from "@/components/Shell";
-import { ActionForm, inputCls } from "@/components/ActionForm";
+import { ActionForm } from "@/components/ActionForm";
+import { inputCls } from "@/components/form-styles";
+import { ConfirmSubmitButton } from "@/components/ConfirmSubmitButton";
+import { RepoPicker } from "@/components/RepoPicker";
+import { listInstallationReposCached } from "@/lib/domain/github-repos";
 import { addRepository, disconnectGithubApp, saveCustomGithubPat } from "../actions";
 import {
   FolderGit2,
@@ -13,7 +17,6 @@ import {
   ExternalLink,
   ShieldCheck,
   KeyRound,
-  CheckCircle2,
   Unlink,
 } from "lucide-react";
 
@@ -21,7 +24,7 @@ const INSTALL_ERRORS: Record<string, string> = {
   invalid_install_state: "The GitHub connection request expired or did not start from this session. Start it again from this page.",
   missing_installation_id: "GitHub did not return a valid installation. Start the connection again.",
   installation_not_authorized: "That GitHub installation could not be verified for your account, or it is already connected to another organization.",
-  app_installation_unverifiable: "GitHub App verification is not configured on this server.",
+  app_installation_unverifiable: "GitHub App verification is not configured on this server, or the app cannot read organization membership. Ask your administrator to check the GitHub App settings.",
   app_installation_failed: "The GitHub connection failed. Try again.",
 };
 
@@ -53,6 +56,9 @@ export default async function Projects({ searchParams }: ProjectsProps) {
   const local = process.env.ALLOW_LOCAL_REPOS === "true";
   const canManage = can(me.role, "codebase:manage");
   const installUrl = "/api/github/app/install";
+  const installationId = org.githubInstallationId;
+  const installationSettingsUrl = installationId ? `https://github.com/settings/installations/${installationId}` : null;
+  const installationRepos = canManage && installationId ? await listInstallationReposCached(installationId) : null;
 
   return (
     <Shell user={me}>
@@ -61,24 +67,21 @@ export default async function Projects({ searchParams }: ProjectsProps) {
         <div>
           <h1 className="text-xl font-bold text-slate-950 tracking-tight">Codebase & Repositories</h1>
           <p className="text-xs text-slate-500 mt-0.5">
-            Connected repositories, automated AST architecture graphs, and modular learning chunks.
+            Connect a repository and Brainwhite builds a code index and learning sections from it.
           </p>
         </div>
       </div>
 
       {/* Installation Success Banner */}
       {justInstalled && (
-        <div className="mb-6 flex items-center justify-between rounded-xl border border-emerald-200 bg-emerald-50/70 px-4 py-3 text-xs text-emerald-900 shadow-2xs">
-          <div className="flex items-center gap-2">
-            <CheckCircle2 className="size-4 text-emerald-600 shrink-0" />
-            <span className="font-medium">
-              BrainWhite GitHub App successfully installed! Repositories in your organization can now be synchronized.
-            </span>
-          </div>
-          <Link href="/projects" className="font-semibold text-emerald-700 hover:text-emerald-950 underline underline-offset-2">
+        <p role="status" className="mb-6 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-950">
+          <span className="font-medium">
+            BrainWhite GitHub App installed. Repositories in your organization can now be synchronized.
+          </span>
+          <Link href="/projects" className="font-semibold text-slate-500 hover:text-slate-950 underline underline-offset-2">
             Dismiss
           </Link>
-        </div>
+        </p>
       )}
 
       {installError && (
@@ -99,7 +102,7 @@ export default async function Projects({ searchParams }: ProjectsProps) {
                 <h2 className="font-bold text-slate-950 text-sm">GitHub Organization Integration</h2>
               </div>
               <p className="text-xs text-slate-500 mt-1">
-                Authenticate repository tarball downloads, AST architecture graph extraction, and candidate PR scoring.
+                Lets Brainwhite read your repositories to build the code index and follow learner pull requests.
               </p>
             </div>
 
@@ -115,13 +118,14 @@ export default async function Projects({ searchParams }: ProjectsProps) {
                   <ExternalLink className="size-3 text-slate-400" />
                 </a>
                 <form action={disconnectGithubApp}>
-                  <button
-                    type="submit"
+                  <ConfirmSubmitButton
+                    prompt="Disconnect the GitHub App from this organization?"
+                    confirmLabel="Disconnect"
                     className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-red-50/60 px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-100 transition-colors cursor-pointer"
                   >
                     <Unlink className="size-3" />
                     <span>Disconnect</span>
-                  </button>
+                  </ConfirmSubmitButton>
                 </form>
               </div>
             ) : (
@@ -129,27 +133,24 @@ export default async function Projects({ searchParams }: ProjectsProps) {
                 href={installUrl}
                 className="inline-flex items-center justify-center gap-2 rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-black transition-colors shadow-2xs"
               >
-                <ShieldCheck className="size-3.5 text-emerald-400" />
+                <ShieldCheck className="size-3.5" />
                 <span>Connect GitHub Organization</span>
               </a>
             )}
           </div>
 
           <div className="pt-4 flex flex-col md:flex-row md:items-center justify-between gap-4">
-            <div className="flex items-center gap-3">
-              <div className={`size-2.5 rounded-full ${org.githubInstallationId ? "bg-emerald-500 ring-4 ring-emerald-100" : "bg-amber-400 ring-4 ring-amber-100"}`} />
-              <div>
-                <p className="text-xs font-bold text-slate-900">
-                  {org.githubInstallationId
-                    ? `Connected: ${org.githubOrgName || "Installed Organization"} (Installation #${org.githubInstallationId})`
-                    : "No GitHub App Installed"}
-                </p>
-                <p className="text-[11px] text-slate-500">
-                  {org.githubInstallationId
-                    ? "Automatic multi-tenant access tokens are generated on-demand."
-                    : "Install the BrainWhite GitHub App for seamless 1-click access to private repositories."}
-                </p>
-              </div>
+            <div>
+              <p className="text-xs font-bold text-slate-900">
+                {org.githubInstallationId
+                  ? `GitHub connected: ${org.githubOrgName || "your organization"}`
+                  : "No GitHub App Installed"}
+              </p>
+              <p className="text-xs text-slate-500">
+                {org.githubInstallationId
+                  ? "Automatic multi-tenant access tokens are generated on-demand."
+                  : "Install the BrainWhite GitHub App for seamless 1-click access to private repositories."}
+              </p>
             </div>
 
             {/* Manual PAT Fallback Section */}
@@ -160,7 +161,7 @@ export default async function Projects({ searchParams }: ProjectsProps) {
                   <span>{org.githubTokenEnc ? "Custom PAT Active (Edit)" : "Use Personal Access Token"}</span>
                 </summary>
                 <div className="mt-3 p-3 bg-slate-50 border border-slate-200 rounded-xl w-80 shadow-md">
-                  <p className="text-[11px] text-slate-500 mb-2">
+                  <p className="text-xs text-slate-500 mb-2">
                     Fallback token for private repositories when a GitHub App cannot be installed. Leave blank to clear.
                   </p>
                   <ActionForm action={saveCustomGithubPat} submit={org.githubTokenEnc ? "Update PAT" : "Save PAT"}>
@@ -185,28 +186,63 @@ export default async function Projects({ searchParams }: ProjectsProps) {
             <Plus className="size-4 text-slate-700" />
             <h2 className="font-bold text-slate-900 text-sm">Connect New Repository</h2>
           </div>
-          <p className="mb-3 text-xs text-slate-500">
-            Enter the public or organization GitHub repo (<code>owner/name</code>) or connect a local directory in development mode.
-          </p>
-          <ActionForm action={addRepository} submit="Connect & Sync" className="flex flex-wrap items-start gap-2.5">
-            <input
-              name="projectName"
-              placeholder="Project name (e.g. Core Platform)"
-              className={inputCls + " !w-56"}
-              required
-            />
-            <select name="source" className={inputCls + " !w-36"} defaultValue="github">
-              <option value="github">GitHub</option>
-              {local && <option value="local">Local folder</option>}
-            </select>
-            <input
-              name="location"
-              placeholder="owner/name (e.g. facebook/react)"
-              className={inputCls + " !w-64"}
-              required
-            />
-            <input name="branch" placeholder="main" className={inputCls + " !w-24"} />
-          </ActionForm>
+          {installationRepos && installationSettingsUrl ? (
+            !installationRepos.ok ? (
+              <p role="alert" className="text-xs text-slate-950">
+                {installationRepos.reason === "not_configured"
+                  ? "GitHub App access is not configured on this server, so your repositories cannot be listed."
+                  : "Could not load your GitHub repositories. Refresh the page to try again."}
+              </p>
+            ) : installationRepos.repos.length === 0 ? (
+              <p className="text-xs text-slate-500">
+                The GitHub App cannot see any repositories yet.{" "}
+                <a href={installationSettingsUrl} target="_blank" rel="noopener noreferrer" className="font-semibold text-slate-900 underline underline-offset-2">
+                  Choose repositories in GitHub
+                </a>
+                , then refresh this page.
+              </p>
+            ) : (
+              <>
+                <p className="mb-3 text-xs text-slate-500">
+                  Pick a repository the GitHub App can access.
+                  {installationRepos.truncated && ` Showing the first ${installationRepos.repos.length}.`}{" "}
+                  Missing one?{" "}
+                  <a href={installationSettingsUrl} target="_blank" rel="noopener noreferrer" className="font-semibold text-slate-900 underline underline-offset-2">
+                    Update access in GitHub
+                  </a>
+                  .
+                </p>
+                <ActionForm action={addRepository} submit="Connect & Sync">
+                  <RepoPicker repos={installationRepos.repos} />
+                </ActionForm>
+              </>
+            )
+          ) : (
+            <>
+              <p className="mb-3 text-xs text-slate-500">
+                Enter the public or organization GitHub repo (<code>owner/name</code>) or connect a local directory in development mode.
+              </p>
+              <ActionForm action={addRepository} submit="Connect & Sync" className="flex flex-wrap items-start gap-2.5">
+                <input
+                  name="projectName"
+                  placeholder="Project name (e.g. Core Platform)"
+                  className={inputCls + " !w-56"}
+                  required
+                />
+                <select name="source" className={inputCls + " !w-36"} defaultValue="github">
+                  <option value="github">GitHub</option>
+                  {local && <option value="local">Local folder</option>}
+                </select>
+                <input
+                  name="location"
+                  placeholder="owner/name (e.g. facebook/react)"
+                  className={inputCls + " !w-64"}
+                  required
+                />
+                <input name="branch" placeholder="main" className={inputCls + " !w-24"} />
+              </ActionForm>
+            </>
+          )}
         </section>
       )}
 
@@ -216,7 +252,7 @@ export default async function Projects({ searchParams }: ProjectsProps) {
           <FolderGit2 className="mx-auto size-10 text-slate-400 mb-3" />
           <h3 className="font-semibold text-slate-900 text-base">No Repositories Connected</h3>
           <p className="text-xs text-slate-500 max-w-md mx-auto mt-1">
-            Connect your primary GitHub repository above to automatically map dependencies and generate onboarding chunks.
+            Connect your primary GitHub repository above to automatically map dependencies and generate learning sections.
           </p>
         </div>
       )}

@@ -3,30 +3,28 @@ import { requirePermission } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { can } from "@/lib/rbac";
 import { Shell } from "@/components/Shell";
-import { ActionForm, inputCls } from "@/components/ActionForm";
+import { ActionForm } from "@/components/ActionForm";
+import { inputCls } from "@/components/form-styles";
 import { createPath, createSuggestedPath } from "./actions";
 import Card, { CardData } from "@/components/ui/course-design-cards";
+import { completedAssignmentsByPath, sharePct } from "@/lib/domain/path-progress";
 import { Plus, Compass, BookOpen, Layers } from "lucide-react";
 
 const COLORS = ["blue", "green", "orange", "red"];
 
-const stockAvatars = [
-  "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=100&h=100&fit=crop&crop=faces",
-  "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=100&h=100&fit=crop&crop=faces",
-  "https://images.unsplash.com/photo-1494790108377-be9c29b29330?w=100&h=100&fit=crop&crop=faces",
-  "https://images.unsplash.com/photo-1472099645785-5658abf4ff4e?w=100&h=100&fit=crop&crop=faces",
-];
-
 export default async function Paths() {
   const me = await requirePermission("members:view");
-  const paths = await db.learningPath.findMany({
-    where: { orgId: me.orgId },
-    include: {
-      sections: { include: { _count: { select: { items: true } } } },
-      _count: { select: { assignments: true } },
-    },
-    orderBy: { createdAt: "desc" },
-  });
+  const [paths, completedByPath] = await Promise.all([
+    db.learningPath.findMany({
+      where: { orgId: me.orgId },
+      include: {
+        sections: { include: { _count: { select: { items: true } } } },
+        _count: { select: { assignments: true } },
+      },
+      orderBy: { createdAt: "desc" },
+    }),
+    completedAssignmentsByPath(db, me.orgId),
+  ]);
   const repos = await db.repository.findMany({ where: { orgId: me.orgId, syncStatus: "HEALTHY" }, select: { id: true, name: true }, orderBy: { name: "asc" } });
 
   return (
@@ -93,6 +91,9 @@ export default async function Paths() {
           {paths.map((p, idx) => {
             const totalModules = p.sections.reduce((n, s) => n + s._count.items, 0);
             const colorClass = COLORS[idx % COLORS.length];
+            const assigned = p._count.assignments;
+            const completed = completedByPath.get(p.id) ?? 0;
+            const completedPct = sharePct(completed, assigned);
 
             const cardData: CardData = {
               id: p.id,
@@ -100,12 +101,8 @@ export default async function Paths() {
               date: p.type.replace(/_/g, " ").toLowerCase(),
               title: p.title,
               description: p.role ? `Role: ${p.role} · ${totalModules} items` : `${totalModules} modules curated`,
-              progressPercent: p.status === "PUBLISHED" ? "100%" : "60%",
-              progressValue: `${p._count.assignments} assigned`,
-              imgSrc1: stockAvatars[idx % stockAvatars.length],
-              imgAlt1: "Engineer 1",
-              imgSrc2: stockAvatars[(idx + 1) % stockAvatars.length],
-              imgAlt2: "Engineer 2",
+              progressPercent: completedPct != null ? `${completedPct}%` : undefined,
+              progressValue: assigned > 0 ? `${completed} of ${assigned} completed` : "0 assigned",
               countdownText: p.status.toLowerCase(),
               href: `/paths/${p.id}`,
             };

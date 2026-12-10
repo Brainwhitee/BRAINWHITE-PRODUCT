@@ -6,6 +6,7 @@ import { can } from "@/lib/rbac";
 import { isAiConfigured } from "@/lib/ai";
 import { Shell } from "@/components/Shell";
 import { AutoRefresh } from "@/components/AutoRefresh";
+import { ConfirmSubmitButton } from "@/components/ConfirmSubmitButton";
 import { disconnectRepo, syncNow } from "../../../actions";
 
 export default async function RepoPage({ params }: { params: Promise<{ id: string }> }) {
@@ -53,7 +54,13 @@ export default async function RepoPage({ params }: { params: Promise<{ id: strin
             </form>
             <form action={disconnectRepo}>
               <input type="hidden" name="id" value={repo.id} />
-              <button className="text-red-600 underline">Disconnect</button>
+              <ConfirmSubmitButton
+                prompt="Disconnect this repository? Its graph and synced files are removed."
+                confirmLabel="Disconnect"
+                className="text-red-600 underline cursor-pointer"
+              >
+                Disconnect
+              </ConfirmSubmitButton>
             </form>
           </div>
         )}
@@ -66,15 +73,15 @@ export default async function RepoPage({ params }: { params: Promise<{ id: strin
           <div className="mb-1 font-medium flex items-center gap-2 flex-wrap">
             <span>Status: {repo.syncStatus}{running && ` — ${run.progress}…`}</span>
             {isStalled && (
-              <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-semibold bg-amber-100 text-amber-800">
+              <span className="text-xs font-semibold text-slate-950">
                 Stalled: click Restart Sync above to resume
               </span>
             )}
           </div>
           {run.error && <p className="text-red-600">{run.error}</p>}
           <p className="text-slate-600">
-            {run.filesSeen} files seen · {run.filesParsed} parsed · {run.filesSkipped} skipped · {run.secretsRedacted} secrets redacted · {run.summariesGenerated} LLM summaries
-            {!isAiConfigured() && " (no AI key set: heuristic summaries)"}
+            {run.filesSeen} files seen · {run.filesParsed} parsed · {run.filesSkipped} skipped · {run.secretsRedacted} secrets redacted · {run.summariesGenerated} AI summaries
+            {!isAiConfigured() && " (AI summaries not configured: summaries are built from code structure)"}
           </p>
           {langs.length > 0 && <p className="text-slate-600">Languages: {langs.map(([l, n]) => `${l} ${n}`).join(" · ")}</p>}
         </section>
@@ -93,12 +100,12 @@ export default async function RepoPage({ params }: { params: Promise<{ id: strin
         </section>
       )}
 
-      <h2 className="mb-2 font-medium">Modules and learning chunks</h2>
+      <h2 className="mb-2 font-medium">Modules and learning sections</h2>
       <div className="space-y-3">
         {repo.modules.map((m) => (
           <details key={m.id} className="rounded-lg border bg-white p-3" open={repo.modules.length <= 3}>
             <summary className="cursor-pointer font-medium">
-              {m.name} <span className="text-xs font-normal text-slate-500">{m.path} · {m._count.files} files · {m.chunks.length} chunks</span>
+              {m.name} <span className="text-xs font-normal text-slate-500">{m.path} · {m._count.files} files · {m.chunks.length} sections</span>
             </summary>
             {m.summary && <p className="mt-2 text-sm text-slate-600">{m.summary}</p>}
             <ul className="mt-2 divide-y text-sm">
@@ -106,9 +113,9 @@ export default async function RepoPage({ params }: { params: Promise<{ id: strin
                 <li key={c.id} className="py-2">
                   <div className="flex items-center gap-2">
                     <span className="font-medium">{c.title}</span>
-                    <span className="rounded bg-slate-100 px-1.5 text-xs">{c.difficulty.toLowerCase()}</span>
+                    <span className="text-xs text-slate-500">{c.difficulty.toLowerCase()}</span>
                     <span className="text-xs text-slate-500">~{c.estMinutes} min</span>
-                    {c.status !== "ACTIVE" && <span className="rounded bg-amber-100 px-1.5 text-xs text-amber-800">{c.status.toLowerCase()}</span>}
+                    {c.status !== "ACTIVE" && <span className="text-xs font-semibold text-slate-950">{c.status.toLowerCase()}</span>}
                   </div>
                   <div className="text-xs text-slate-500">{c.filePath}:{c.startLine}-{c.endLine}</div>
                   <p className="text-slate-600">{c.summary}</p>

@@ -26,4 +26,6 @@ export default defineConfig({
       "@": path.resolve(__dirname, "./src"),
     },
   },
+  // tsconfig sets jsx: "preserve" for Next; tests that server-render client components need JSX compiled.
+  oxc: { jsx: { runtime: "automatic" } },
 });

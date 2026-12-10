@@ -1,10 +1,13 @@
-// Slides module: generates slide decks from content using AI with robust heuristic fallback
-// Supports Mermaid diagrams, code slides, and content slides
+// Slides module: generates slide decks from a topic using the configured AI provider.
+// There is no canned fallback deck: when AI is not configured or generation fails, callers get an error.
+// Supports Mermaid diagrams, code slides, and content slides.
 
-import { callAi, type ChatMessage } from "@/lib/ai";
+import { z } from "zod";
+import { callAi, isAiConfigured, type ChatMessage } from "@/lib/ai";
 import { db } from "@/lib/db";
 
-export type SlideType = "title" | "content" | "diagram" | "code" | "quote" | "two-column";
+export const SLIDE_TYPES = ["title", "content", "diagram", "code", "quote", "two-column"] as const;
+export type SlideType = (typeof SLIDE_TYPES)[number];
 
 export type Slide = {
   id: string;
@@ -18,14 +21,6 @@ export type Slide = {
   order: number;
 };
 
-type ParsedSlide = Partial<Slide>;
-
-type ParsedDeck = {
-  title?: string;
-  description?: string;
-  slides: ParsedSlide[];
-};
-
 export type SlideDeck = {
   id: string;
   title: string;
@@ -37,15 +32,56 @@ export type SlideDeck = {
   userId: string;
 };
 
+export const AUDIENCES = ["engineers", "managers", "executives", "mixed"] as const;
+
 export type GenerateSlidesInput = {
   topic: string;
-  audience: "engineers" | "managers" | "executives" | "mixed";
+  audience: (typeof AUDIENCES)[number];
   slideCount?: number;
   includeDiagrams?: boolean;
   includeCode?: boolean;
   orgId: string;
   userId: string;
 };
+
+export type SlidesFailureReason = "not_configured" | "generation_failed";
+
+export class SlidesError extends Error {
+  constructor(public readonly reason: SlidesFailureReason, message: string) {
+    super(message);
+    this.name = "SlidesError";
+  }
+}
+
+// Shape of a slide as stored and as accepted from the editor (PATCH).
+export const slideSchema = z.object({
+  id: z.string().min(1).max(100),
+  type: z.enum(SLIDE_TYPES),
+  title: z.string().max(300),
+  content: z.string().max(8000),
+  speakerNotes: z.string().max(4000).optional(),
+  diagramCode: z.string().max(8000).optional(),
+  codeSnippet: z.string().max(8000).optional(),
+  codeLanguage: z.string().max(40).optional(),
+  order: z.number().int().min(0).max(1000),
+});
+
+// Lenient schema for model output: unknown types become "content", missing text becomes empty.
+const generatedSlideSchema = z.object({
+  type: z.string().optional(),
+  title: z.string().optional(),
+  content: z.string().optional(),
+  speakerNotes: z.string().optional(),
+  diagramCode: z.string().optional(),
+  codeSnippet: z.string().optional(),
+  codeLanguage: z.string().optional(),
+  order: z.number().int().optional(),
+});
+const generatedDeckSchema = z.object({
+  title: z.string().optional(),
+  description: z.string().optional(),
+  slides: z.array(generatedSlideSchema).min(1).max(40),
+});
 
 const SYSTEM_PROMPT = `You are an expert presentation designer. Create a professional slide deck based on the topic provided.
 Return a JSON object with the following structure:
@@ -93,95 +129,25 @@ Rules:
 - Be concise but informative
 - Output ONLY valid JSON, no markdown fences, no extra text`;
 
-function generateHeuristicDeck(input: GenerateSlidesInput): SlideDeck {
-  const topic = input.topic.trim();
-  const audience = input.audience;
-  const now = Date.now();
-
-  const slides: Slide[] = [
-    {
-      id: `slide_${now}_1`,
-      type: "title",
-      title: topic,
-      content: `Architectural Blueprint & Engineering Deep Dive · Prepared for ${audience.toUpperCase()}`,
-      order: 1,
-      speakerNotes: `Welcome everyone. In this presentation, we walk through ${topic}, covering system architecture, key invariants, and execution strategy.`,
-    },
-    {
-      id: `slide_${now}_2`,
-      type: "content",
-      title: "Core Objectives & System Requirements",
-      content: `• High-throughput, resilient execution across distributed runtimes\n• Deterministic telemetry, audit trails, and strict type safety\n• Scalable architecture designed for rapid onboarding and low cognitive load\n• Clear separation between ingress gateways, workers, and persistent stores`,
-      order: 2,
-      speakerNotes: `This slide anchors the presentation in core business goals and engineering constraints.`,
-    },
-    {
-      id: `slide_${now}_3`,
-      type: "diagram",
-      title: "End-to-End Architecture Flow",
-      content: "Component interaction topology and data pipeline",
-      diagramCode: `graph TD
-    Client["Client / Web UI"] --> Gateway["API Gateway & Auth Layer"]
-    Gateway --> Engine["Core Domain Service"]
-    Engine --> Cache["In-Memory Cache"]
-    Engine --> DB[("PostgreSQL Storage")]
-    Gateway --> Worker["Background Task Worker"]
-    Worker --> Queue["Event Stream / Queue"]
-    Worker --> DB`,
-      order: 3,
-      speakerNotes: `Walk through the request lifecycle from edge client through gateway, asynchronous workers, and persistence layers.`,
-    },
-    {
-      id: `slide_${now}_4`,
-      type: "code",
-      title: "Production Implementation Pattern",
-      content: `Type-safe, defensive execution pipeline for ${topic}`,
-      codeLanguage: "typescript",
-      codeSnippet: `export interface ExecutionContext {\n  readonly traceId: string;\n  readonly tenantId: string;\n  readonly timeoutMs: number;\n}\n\nexport async function runPipeline<T>(input: T, ctx: ExecutionContext): Promise<Result<T>> {\n  const session = await createAuthenticatedSession(ctx);\n  try {\n    return await session.executeWithTelemetry(input);\n  } finally {\n    await session.cleanup();\n  }\n}`,
-      order: 4,
-      speakerNotes: `Highlight the strict typing, defensive resource cleanup, and observability telemetry embedded in this pattern.`,
-    },
-    {
-      id: `slide_${now}_5`,
-      type: "two-column",
-      title: "Engineering Trade-offs & Best Practices",
-      content: `Recommended Practices\n• Strict schema validation at runtime boundaries\n• Deterministic idempotency keys for distributed tasks\n• Graceful degradation on upstream rate limits||Common Pitfalls\n• Fire-and-forget background jobs in ephemeral lambdas\n• Unbounded memory consumption in batch processing\n• Incomplete multi-tenant scoping on database queries`,
-      order: 5,
-      speakerNotes: `Discuss the key architectural trade-offs made during development and pitfalls the team must avoid.`,
-    },
-    {
-      id: `slide_${now}_6`,
-      type: "quote",
-      title: "Core Engineering Principle",
-      content: `Simplicity is prerequisite for reliability. Complex architectures fail in complex, unobservable ways.`,
-      order: 6,
-      speakerNotes: `A guiding reminder for team discipline during code reviews and design iterations.`,
-    },
-    {
-      id: `slide_${now}_7`,
-      type: "content",
-      title: "Implementation Roadmap & Next Milestones",
-      content: `1. Finalize interface contracts and unit test coverage\n2. Run automated load and chaos engineering benchmarks\n3. Establish p99 latency alerts and error budgets\n4. Execute phased production rollout and team walkthrough`,
-      order: 7,
-      speakerNotes: `Wrap up the presentation by reviewing the clear next steps and ownership assignments.`,
-    },
-  ];
-
-  return {
-    id: `deck_${now}`,
-    title: topic,
-    description: `A comprehensive overview of ${topic} customized for ${audience}.`,
-    slides,
-    createdAt: new Date(),
-    updatedAt: new Date(),
-    orgId: input.orgId,
-    userId: input.userId,
-  };
+function parseModelJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    const match = text.match(/\{[\s\S]*\}/);
+    return match ? JSON.parse(match[0]) : undefined;
+  }
 }
 
-export async function generateSlides(input: GenerateSlidesInput): Promise<SlideDeck> {
-  let deck: SlideDeck | null = null;
+function toSlideType(value: string | undefined): SlideType {
+  return (SLIDE_TYPES as readonly string[]).includes(value ?? "") ? (value as SlideType) : "content";
+}
 
+// Generates and stores a deck. Throws SlidesError("not_configured") without an AI key and
+// SlidesError("generation_failed") when the provider or its output is unusable. Nothing is stored then.
+export async function generateSlides(input: GenerateSlidesInput): Promise<SlideDeck> {
+  if (!isAiConfigured()) throw new SlidesError("not_configured", "Slide generation is not configured.");
+
+  let parsed: z.infer<typeof generatedDeckSchema>;
   try {
     const messages: ChatMessage[] = [
       { role: "system", content: SYSTEM_PROMPT },
@@ -196,99 +162,47 @@ export async function generateSlides(input: GenerateSlidesInput): Promise<SlideD
         }),
       },
     ];
-
-    const result = await callAi({
-      task: "summary",
-      messages,
-      maxTokens: 3500,
-      temperature: 0.3,
-      timeoutMs: 35000,
-    });
-
-    if (result.text) {
-      let parsed: ParsedDeck | undefined;
-      try {
-        parsed = JSON.parse(result.text);
-      } catch {
-        const match = result.text.match(/\{[\s\S]*\}/);
-        if (match) parsed = JSON.parse(match[0]);
-      }
-
-      if (parsed && Array.isArray(parsed.slides) && parsed.slides.length > 0) {
-        const now = Date.now();
-        deck = {
-          id: `deck_${now}`,
-          title: parsed.title || input.topic,
-          description: parsed.description || `A presentation about ${input.topic}`,
-          slides: parsed.slides.map((s, i) => ({
-            id: `slide_${now}_${i}`,
-            type: s.type || "content",
-            title: s.title || `Slide ${i + 1}`,
-            content: s.content || "",
-            speakerNotes: s.speakerNotes,
-            diagramCode: s.diagramCode,
-            codeSnippet: s.codeSnippet,
-            codeLanguage: s.codeLanguage,
-            order: s.order ?? i + 1,
-          })),
-          createdAt: new Date(),
-          updatedAt: new Date(),
-          orgId: input.orgId,
-          userId: input.userId,
-        };
-      }
-    }
+    const result = await callAi({ task: "summary", messages, maxTokens: 3500, temperature: 0.3, timeoutMs: 35000 });
+    if (!result.text) throw new Error("empty AI response");
+    parsed = generatedDeckSchema.parse(parseModelJson(result.text));
   } catch (err) {
-    console.warn("[generateSlides] AI generation failed, falling back to heuristic slides:", err);
+    console.error("[generateSlides] generation failed:", err instanceof Error ? err.message : "unknown error");
+    throw new SlidesError("generation_failed", "Slide generation failed.");
   }
 
-  // Graceful fallback: guarantees user never gets blocked by missing API keys or provider timeouts
-  if (!deck) {
-    deck = generateHeuristicDeck(input);
-  }
+  const now = Date.now();
+  const slides: Slide[] = parsed.slides.map((s, i) => ({
+    id: `slide_${now}_${i}`,
+    type: toSlideType(s.type),
+    title: (s.title || `Slide ${i + 1}`).slice(0, 300),
+    content: (s.content ?? "").slice(0, 8000),
+    speakerNotes: s.speakerNotes?.slice(0, 4000),
+    diagramCode: s.diagramCode?.slice(0, 8000),
+    codeSnippet: s.codeSnippet?.slice(0, 8000),
+    codeLanguage: s.codeLanguage?.slice(0, 40),
+    order: s.order ?? i + 1,
+  }));
 
-  // Persist to database
-  await db.slideDeck.create({
+  const row = await db.slideDeck.create({
     data: {
-      id: deck.id,
-      title: deck.title,
-      description: deck.description,
-      orgId: deck.orgId,
-      userId: deck.userId,
-      slides: JSON.stringify(deck.slides),
+      title: (parsed.title || input.topic).slice(0, 300),
+      description: (parsed.description || `A presentation about ${input.topic}`).slice(0, 2000),
+      orgId: input.orgId,
+      userId: input.userId,
+      slides: JSON.stringify(slides),
     },
   });
-
-  return deck;
+  return toDeck(row);
 }
 
-export async function getSlideDecks(orgId: string): Promise<SlideDeck[]> {
-  const decks = await db.slideDeck.findMany({
-    where: { orgId },
-    orderBy: { updatedAt: "desc" },
-  });
-  return decks.map((d) => ({
-    id: d.id,
-    title: d.title,
-    description: d.description,
-    slides: JSON.parse(d.slides ?? "[]"),
-    createdAt: d.createdAt,
-    updatedAt: d.updatedAt,
-    orgId: d.orgId,
-    userId: d.userId,
-  }));
-}
+type DeckRow = { id: string; title: string; description: string; slides: string; createdAt: Date; updatedAt: Date; orgId: string; userId: string };
 
-export async function getSlideDeck(id: string, orgId?: string): Promise<SlideDeck | null> {
-  const where: { id: string; orgId?: string } = { id };
-  if (orgId) where.orgId = orgId;
-  const d = await db.slideDeck.findFirst({ where });
-  if (!d) return null;
+function toDeck(d: DeckRow): SlideDeck {
   return {
     id: d.id,
     title: d.title,
     description: d.description,
-    slides: JSON.parse(d.slides ?? "[]"),
+    slides: JSON.parse(d.slides || "[]"),
     createdAt: d.createdAt,
     updatedAt: d.updatedAt,
     orgId: d.orgId,
@@ -296,16 +210,31 @@ export async function getSlideDeck(id: string, orgId?: string): Promise<SlideDec
   };
 }
 
-export async function updateSlideDeck(id: string, orgId: string, updates: Partial<SlideDeck>): Promise<void> {
-  const data: { title?: string; description?: string; slides?: string; updatedAt?: Date } = {};
-  if (updates.title) data.title = updates.title;
-  if (updates.description) data.description = updates.description;
-  if (updates.slides) data.slides = JSON.stringify(updates.slides);
-  data.updatedAt = new Date();
-
-  await db.slideDeck.updateMany({ where: { id, orgId }, data });
+export async function getSlideDecks(orgId: string): Promise<SlideDeck[]> {
+  const decks = await db.slideDeck.findMany({ where: { orgId }, orderBy: { updatedAt: "desc" }, take: 200 });
+  return decks.map(toDeck);
 }
 
-export async function deleteSlideDeck(id: string, orgId: string): Promise<void> {
-  await db.slideDeck.deleteMany({ where: { id, orgId } });
+// orgId is required: a deck is only ever readable inside its own organisation.
+export async function getSlideDeck(id: string, orgId: string): Promise<SlideDeck | null> {
+  const d = await db.slideDeck.findFirst({ where: { id, orgId } });
+  return d ? toDeck(d) : null;
+}
+
+export type SlideDeckUpdate = { title?: string; description?: string; slides?: Slide[] };
+
+// Returns false when no deck with this id exists in the organisation.
+export async function updateSlideDeck(id: string, orgId: string, updates: SlideDeckUpdate): Promise<boolean> {
+  const data: { title?: string; description?: string; slides?: string } = {};
+  if (updates.title !== undefined) data.title = updates.title;
+  if (updates.description !== undefined) data.description = updates.description;
+  if (updates.slides !== undefined) data.slides = JSON.stringify(updates.slides);
+  const r = await db.slideDeck.updateMany({ where: { id, orgId }, data });
+  return r.count > 0;
+}
+
+// Returns false when no deck with this id exists in the organisation.
+export async function deleteSlideDeck(id: string, orgId: string): Promise<boolean> {
+  const r = await db.slideDeck.deleteMany({ where: { id, orgId } });
+  return r.count > 0;
 }

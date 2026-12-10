@@ -26,3 +26,8 @@ next-env.d.ts
 *.tsbuildinfo
 /coverage
 .vercel
+
+# playwright
+/test-results/
+/playwright-report/
+/blob-report/

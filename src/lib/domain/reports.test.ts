@@ -85,6 +85,34 @@ describe("runJobs overdue alerts", () => {
     expect(await testDb.notification.count({ where: { userId: mentor.id, title: "Task overdue" } })).toBe(7);
   });
 
+  it("never alerts a mentor from another organisation or a deactivated mentor", async () => {
+    const { org, manager, assignment } = await seedReportOrg("scope", orgIds, { overdueTasks: 1 });
+    const other = await seedReportOrg("scope-other", orgIds);
+    await testDb.assignment.update({ where: { id: assignment.id }, data: { mentorId: other.mentor.id } });
+    expect((await runJobs(org.id)).overdue).toBe(1);
+    expect(await testDb.notification.count({ where: { userId: other.mentor.id } })).toBe(0);
+    expect(await testDb.notification.count({ where: { userId: manager.id, title: "Task overdue" } })).toBe(1);
+
+    const again = await seedReportOrg("inactive", orgIds, { overdueTasks: 1 });
+    await testDb.user.update({ where: { id: again.mentor.id }, data: { status: "DEACTIVATED" } });
+    expect((await runJobs(again.org.id)).overdue).toBe(1);
+    expect(await testDb.notification.count({ where: { userId: again.mentor.id } })).toBe(0);
+    expect(await testDb.notification.count({ where: { userId: again.manager.id, title: "Task overdue" } })).toBe(1);
+  });
+
+  it("releases the overdue claim when the alert fails so a later tick retries", async () => {
+    const { org, mentor, assignment } = await seedReportOrg("overdue-retry", orgIds, { overdueTasks: 1 });
+    const spy = vi.spyOn(db.notification, "create").mockRejectedValue(new Error("boom"));
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const first = await runJobs(org.id);
+    expect(first).toMatchObject({ overdue: 0, failed: 1 });
+    expect(await testDb.taskAssignment.count({ where: { assignmentId: assignment.id, overdueAlerted: false } })).toBe(1);
+
+    spy.mockRestore();
+    expect((await runJobs(org.id)).overdue).toBe(1);
+    expect(await testDb.notification.count({ where: { userId: mentor.id, title: "Task overdue" } })).toBe(1);
+  });
+
   it("handles more rows than the default page size", async () => {
     const { org, assignment } = await seedReportOrg("bigpage", orgIds, { overdueTasks: JOBS_PAGE_SIZE + 5 });
     expect((await runJobs(org.id)).overdue).toBe(JOBS_PAGE_SIZE + 5);
