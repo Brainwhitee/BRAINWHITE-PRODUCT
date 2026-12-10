@@ -3,11 +3,15 @@ import { GET, POST } from "./route";
 import { middleware } from "@/middleware";
 import { NextRequest } from "next/server";
 import { testDb } from "../../../../../tests/setup";
+import { serialiseWithScheduler } from "../../../../../tests/scheduler-lock";
 
 const SECRET = "a".repeat(40);
 const URL_ = "http://localhost/api/cron/tick";
 const req = (method: "GET" | "POST", headers: Record<string, string> = {}) => new Request(URL_, { method, headers });
 const bearer = (s: string) => ({ authorization: `Bearer ${s}` });
+
+// The route runs the global scheduler; keep it from overlapping files that assert per-org outcomes.
+serialiseWithScheduler();
 
 let saved: string | undefined;
 beforeEach(() => {
